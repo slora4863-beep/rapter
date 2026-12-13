@@ -207,7 +207,8 @@ export default function HomePage() {
     const { data: trackData, error: trackError } = await supabase
       .from("music_tracks")
       .select("id, title, artist, genre, storage_path, duration_seconds, license_name, license_url")
-      .eq("is_active", true)
+      .eq("is_published", true)
+      .eq("rights_confirmed", true)
       .order("title", { ascending: true });
 
     if (trackError) {
