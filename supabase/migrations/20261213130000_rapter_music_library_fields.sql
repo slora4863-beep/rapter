@@ -8,6 +8,7 @@ alter table public.music_tracks
 
 alter table public.music_tracks enable row level security;
 
+revoke all privileges on public.music_tracks from anon, authenticated;
 grant select on public.music_tracks to authenticated;
 
 drop policy if exists "Authenticated users can view approved RAPTER tracks" on public.music_tracks;
