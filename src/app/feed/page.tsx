@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -23,14 +23,34 @@ type Comment = {
   author?: Profile;
 };
 
+type MusicTrack = {
+  id: string;
+  title: string;
+  artist: string | null;
+  genre: string | null;
+  storage_path: string;
+  duration_seconds: number | null;
+  license_name: string;
+  license_url: string | null;
+  audio_url?: string;
+};
+
 type Post = {
   id: string;
   user_id: string;
   content: string | null;
   image_path: string | null;
   created_at: string;
+  music_source: "upload" | "library" | null;
+  music_title: string | null;
+  music_artist: string | null;
+  music_storage_path: string | null;
+  music_provider: string | null;
+  music_track_id: string | null;
+  music_duration_seconds: number | null;
   author?: Profile;
   image_url?: string;
+  audio_url?: string;
   like_count?: number;
   comments?: Comment[];
 };
@@ -41,6 +61,9 @@ type FanRow = {
 };
 
 const BUCKET = "rapter-media";
+const AUDIO_BUCKET = "rapter-audio";
+const MAX_AUDIO_SIZE = 15 * 1024 * 1024;
+const ALLOWED_AUDIO_TYPES = new Set(["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/webm", "audio/flac", "audio/x-wav"]);
 
 // Generate temporary URLs for profile pictures stored in the private bucket.
 async function addAvatarUrls(items: Profile[]): Promise<Profile[]> {
@@ -78,6 +101,14 @@ export default function HomePage() {
   const [section, setSection] = useState("Home");
   const [postText, setPostText] = useState("");
   const [postFile, setPostFile] = useState<File | null>(null);
+  const [musicFile, setMusicFile] = useState<File | null>(null);
+  const [musicTitle, setMusicTitle] = useState("");
+  const [musicArtist, setMusicArtist] = useState("");
+  const [musicTracks, setMusicTracks] = useState<MusicTrack[]>([]);
+  const [musicSearch, setMusicSearch] = useState("");
+  const [selectedMusicTrack, setSelectedMusicTrack] = useState<MusicTrack | null>(null);
+  const [activeAudioPostId, setActiveAudioPostId] = useState<string | null>(null);
+  const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const [profileFile, setProfileFile] = useState<File | null>(null);
 
   const [displayName, setDisplayName] = useState("");
@@ -173,6 +204,32 @@ export default function HomePage() {
       );
     }
 
+    const { data: trackData, error: trackError } = await supabase
+      .from("music_tracks")
+      .select("id, title, artist, genre, storage_path, duration_seconds, license_name, license_url")
+      .eq("is_active", true)
+      .order("title", { ascending: true });
+
+    if (trackError) {
+      console.error("Could not load RAPTER Music Library:", trackError.message);
+      setMusicTracks([]);
+    } else {
+      const tracksWithUrls = await Promise.all(
+        ((trackData ?? []) as MusicTrack[]).map(async (track) => {
+          const { data, error } = await supabase.storage
+            .from(AUDIO_BUCKET)
+            .createSignedUrl(track.storage_path, 3600);
+          if (error) {
+            console.error("Could not create music preview URL:", error.message);
+            return { ...track, audio_url: "" };
+          }
+          return { ...track, audio_url: data?.signedUrl ?? "" };
+        })
+      );
+      setMusicTracks(tracksWithUrls);
+    }
+
+    const availableTracks = (trackData ?? []) as MusicTrack[];
     const rawPosts = (postData ?? []) as Post[];
     const authorIds = [...new Set(rawPosts.map((post) => post.user_id))];
 
@@ -200,10 +257,35 @@ export default function HomePage() {
           imageUrl = data?.signedUrl ?? "";
         }
 
+        let audioUrl = "";
+        if (post.music_source === "upload" && post.music_storage_path) {
+          const { data: audioData, error: audioError } = await supabase.storage
+            .from(AUDIO_BUCKET)
+            .createSignedUrl(post.music_storage_path, 3600);
+          if (audioError) {
+            console.error("Could not load post music:", audioError.message);
+          } else {
+            audioUrl = audioData?.signedUrl ?? "";
+          }
+        } else if (post.music_source === "library" && post.music_track_id) {
+          const track = availableTracks.find((item) => item.id === post.music_track_id);
+          if (track) {
+            const { data: audioData, error: audioError } = await supabase.storage
+              .from(AUDIO_BUCKET)
+              .createSignedUrl(track.storage_path, 3600);
+            if (audioError) {
+              console.error("Could not load library track:", audioError.message);
+            } else {
+              audioUrl = audioData?.signedUrl ?? "";
+            }
+          }
+        }
+
         return {
           ...post,
           author,
           image_url: imageUrl,
+          audio_url: audioUrl,
         };
       })
     );
@@ -332,9 +414,33 @@ export default function HomePage() {
     return path;
   }
 
+  async function uploadAudio(file: File) {
+    if (!ALLOWED_AUDIO_TYPES.has(file.type)) {
+      throw new Error("Choose an MP3, MP4, AAC, OGG, WAV, WEBM, or FLAC audio file.");
+    }
+    if (file.size > MAX_AUDIO_SIZE) {
+      throw new Error("Audio files must be 15 MB or smaller.");
+    }
+    const extension = file.name.split(".").pop()?.toLowerCase() || "mp3";
+    const path = `${userId}/posts/${crypto.randomUUID()}.${extension}`;
+    const { error } = await supabase.storage
+      .from(AUDIO_BUCKET)
+      .upload(path, file, { contentType: file.type, upsert: false });
+    if (error) throw error;
+    return path;
+  }
+
   async function createPost() {
-    if (!postText.trim() && !postFile) {
-      setMessage("Write something or choose an image first.");
+    if (!postText.trim() && !postFile && !musicFile && !selectedMusicTrack) {
+      setMessage("Write something, choose an image, or add music first.");
+      return;
+    }
+    if (musicFile && !musicTitle.trim()) {
+      setMessage("Add a title for your uploaded audio.");
+      return;
+    }
+    if (musicFile && selectedMusicTrack) {
+      setMessage("Choose either an uploaded audio file or a library track, not both.");
       return;
     }
 
@@ -343,21 +449,59 @@ export default function HomePage() {
 
     try {
       let imagePath: string | null = null;
+      let audioPath: string | null = null;
 
-      if (postFile) {
-        imagePath = await uploadImage(postFile, "posts");
-      }
+      if (postFile) imagePath = await uploadImage(postFile, "posts");
+      if (musicFile) audioPath = await uploadAudio(musicFile);
+
+      const musicFields = selectedMusicTrack
+        ? {
+            music_source: "library",
+            music_title: selectedMusicTrack.title,
+            music_artist: selectedMusicTrack.artist,
+            music_storage_path: null,
+            music_provider: "rapter",
+            music_track_id: selectedMusicTrack.id,
+            music_duration_seconds: selectedMusicTrack.duration_seconds,
+          }
+        : musicFile
+          ? {
+              music_source: "upload",
+              music_title: musicTitle.trim(),
+              music_artist: musicArtist.trim() || null,
+              music_storage_path: audioPath,
+              music_provider: null,
+              music_track_id: null,
+              music_duration_seconds: null,
+            }
+          : {
+              music_source: null,
+              music_title: null,
+              music_artist: null,
+              music_storage_path: null,
+              music_provider: null,
+              music_track_id: null,
+              music_duration_seconds: null,
+            };
 
       const { error } = await supabase.from("posts").insert({
         user_id: userId,
         content: postText.trim(),
         image_path: imagePath,
+        ...musicFields,
       });
 
-      if (error) throw error;
+      if (error) {
+        if (audioPath) await supabase.storage.from(AUDIO_BUCKET).remove([audioPath]);
+        throw error;
+      }
 
       setPostText("");
       setPostFile(null);
+      setMusicFile(null);
+      setMusicTitle("");
+      setMusicArtist("");
+      setSelectedMusicTrack(null);
       await loadData(userId);
       setMessage("Your post has been published!");
     } catch (error) {
@@ -443,6 +587,7 @@ export default function HomePage() {
 
   async function deletePost(postId: string) {
     if (!window.confirm("Delete this post permanently?")) return;
+    const postToDelete = posts.find((post) => post.id === postId);
 
     const { error } = await supabase
       .from("posts")
@@ -453,8 +598,44 @@ export default function HomePage() {
     if (error) {
       setMessage("Could not delete post: " + error.message);
     } else {
+      if (postToDelete?.music_source === "upload" && postToDelete.music_storage_path) {
+        const { error: storageError } = await supabase.storage
+          .from(AUDIO_BUCKET)
+          .remove([postToDelete.music_storage_path]);
+        if (storageError) console.error("Could not remove post audio:", storageError.message);
+      }
       setPosts((current) => current.filter((post) => post.id !== postId));
+      if (activeAudioPostId === postId) setActiveAudioPostId(null);
       setMessage("Post deleted.");
+    }
+  }
+
+  async function togglePostMusic(post: Post) {
+    const audio = audioRefs.current[post.id];
+    if (!audio || !post.audio_url) {
+      setMessage("This track is not available right now.");
+      return;
+    }
+
+    if (activeAudioPostId === post.id && !audio.paused) {
+      audio.pause();
+      setActiveAudioPostId(null);
+      return;
+    }
+
+    Object.entries(audioRefs.current).forEach(([id, player]) => {
+      if (id !== post.id && player) {
+        player.pause();
+        player.currentTime = 0;
+      }
+    });
+
+    try {
+      await audio.play();
+      setActiveAudioPostId(post.id);
+      setMessage("");
+    } catch {
+      setMessage("Your browser blocked playback. Press Play again to start the music.");
     }
   }
 
@@ -696,6 +877,7 @@ export default function HomePage() {
               "Search Users",
               "Profile",
               "History",
+              "Music Library",
               "Communities",
             ].map((item) => (
               <button
@@ -711,6 +893,7 @@ export default function HomePage() {
                 {item === "Search Users" && "⌕ "}
                 {item === "Profile" && "◉ "}
                 {item === "History" && "↺ "}
+                {item === "Music Library" && "♫ "}
                 {item === "Communities" && "◇ "}
                 {item}
               </button>
@@ -923,6 +1106,47 @@ export default function HomePage() {
             </div>
           )}
 
+          {section === "Music Library" && (
+            <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-bold">RAPTER Music Library</h2>
+                  <p className="mt-1 text-sm text-gray-400">Preview licensed tracks and attach them to your posts.</p>
+                </div>
+                <button onClick={() => setSection("Home")} className="rounded-lg border border-white/10 px-4 py-2 text-sm hover:bg-white/5">Back to feed</button>
+              </div>
+              <input
+                value={musicSearch}
+                onChange={(event) => setMusicSearch(event.target.value)}
+                placeholder="Search tracks or artists..."
+                aria-label="Search music tracks"
+                className="mb-4 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500"
+              />
+              <div className="space-y-3">
+                {musicTracks.filter((track) => `${track.title} ${track.artist ?? ""} ${track.genre ?? ""}`.toLowerCase().includes(musicSearch.toLowerCase())).map((track) => (
+                  <div key={track.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#080d19] p-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold">{track.title}</p>
+                      <p className="text-sm text-gray-400">{track.artist || "Unknown artist"}{track.genre ? ` · ${track.genre}` : ""}</p>
+                      <p className="mt-1 text-xs text-gray-500">License: {track.license_name}</p>
+                    </div>
+                    {track.audio_url ? <audio controls preload="none" src={track.audio_url} className="h-9 max-w-full" /> : <span className="text-xs text-gray-500">Preview unavailable</span>}
+                    <button
+                      onClick={() => { setSelectedMusicTrack(track); setMusicFile(null); setMusicTitle(""); setMusicArtist(""); setSection("Home"); setMessage(`Selected “${track.title}” for your next post.`); }}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
+                    >Use track</button>
+                  </div>
+                ))}
+                {musicTracks.filter((track) => `${track.title} ${track.artist ?? ""} ${track.genre ?? ""}`.toLowerCase().includes(musicSearch.toLowerCase())).length === 0 && (
+                  <div className="rounded-xl border border-dashed border-white/15 p-8 text-center">
+                    <p className="font-semibold text-gray-200">No tracks in the library yet</p>
+                    <p className="mt-2 text-sm text-gray-400">RAPTER's catalog will appear here when licensed audio tracks are added by the library manager.</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {section === "Search Users" && (
             <div>
               <h2 className="mb-2 text-3xl font-bold">Find People</h2>
@@ -1023,11 +1247,32 @@ export default function HomePage() {
                     className="w-full resize-none rounded-xl border border-white/10 bg-[#080d19] p-4 text-sm outline-none focus:border-blue-500"
                   />
 
-                  {postFile && (
-                    <p className="mt-2 text-xs text-blue-300">
-                      Selected image: {postFile.name}
-                    </p>
+                  {postFile && <p className="mt-2 text-xs text-blue-300">Selected image: {postFile.name}</p>}
+
+                  {selectedMusicTrack && (
+                    <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-500/10 p-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold">{selectedMusicTrack.title}</p>
+                        <p className="text-xs text-gray-400">{selectedMusicTrack.artist || "Unknown artist"} · RAPTER Music Library</p>
+                      </div>
+                      <button onClick={() => setSelectedMusicTrack(null)} className="text-xs text-red-300">Remove</button>
+                    </div>
                   )}
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-white/10 p-3">
+                      <p className="mb-2 text-sm font-semibold">Choose from Music Library</p>
+                      <button onClick={() => setSection("Music Library")} className="w-full rounded-lg border border-blue-500/40 px-3 py-2 text-sm text-blue-300 hover:bg-blue-500/10">Browse tracks</button>
+                    </div>
+                    <div className="rounded-xl border border-white/10 p-3">
+                      <p className="mb-2 text-sm font-semibold">Upload your own audio</p>
+                      <input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav,audio/webm,audio/flac" onChange={(event) => { setMusicFile(event.target.files?.[0] ?? null); setSelectedMusicTrack(null); }} className="block w-full text-xs text-gray-400" />
+                      {musicFile && <p className="mt-2 text-xs text-blue-300">{musicFile.name}</p>}
+                      <input value={musicTitle} onChange={(event) => setMusicTitle(event.target.value)} placeholder="Audio title" aria-label="Audio title" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-2 text-sm" />
+                      <input value={musicArtist} onChange={(event) => setMusicArtist(event.target.value)} placeholder="Artist (optional)" aria-label="Audio artist" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-2 text-sm" />
+                      <p className="mt-1 text-xs text-gray-500">15 MB max. Upload only audio you own or have permission to use.</p>
+                    </div>
+                  </div>
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                     <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5">
@@ -1123,6 +1368,28 @@ export default function HomePage() {
                         alt="Post image"
                         className="mt-4 max-h-[500px] w-full rounded-xl object-contain"
                       />
+                    )}
+
+                    {post.music_title && (
+                      <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/10 bg-[#080d19] p-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300">♫</div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold">{post.music_title}</p>
+                          <p className="truncate text-xs text-gray-400">{post.music_artist || "RAPTER Music"}</p>
+                        </div>
+                        <button onClick={() => togglePostMusic(post)} disabled={!post.audio_url} className="rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
+                          {activeAudioPostId === post.id ? "Pause" : "Play"}
+                        </button>
+                        <audio
+                          ref={(element) => { audioRefs.current[post.id] = element; }}
+                          src={post.audio_url || undefined}
+                          preload="none"
+                          onPlay={() => setActiveAudioPostId(post.id)}
+                          onPause={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          onEnded={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          className="hidden"
+                        />
+                      </div>
                     )}
 
                     <div className="mt-5 flex gap-6 border-t border-white/10 pt-4 text-sm text-gray-400">
