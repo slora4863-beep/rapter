@@ -11,6 +11,7 @@ alter table public.music_tracks enable row level security;
 revoke all privileges on public.music_tracks from anon, authenticated;
 grant select on public.music_tracks to authenticated;
 
+drop policy if exists "Published RAPTER tracks are viewable by authenticated users" on public.music_tracks;
 drop policy if exists "Authenticated users can view approved RAPTER tracks" on public.music_tracks;
 create policy "Authenticated users can view approved RAPTER tracks"
 on public.music_tracks
