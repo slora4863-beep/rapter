@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -23,14 +23,35 @@ type Comment = {
   author?: Profile;
 };
 
+type MusicTrack = {
+  id: string;
+  title: string;
+  artist: string | null;
+  genre: string | null;
+  storage_path: string;
+  duration_seconds: number | null;
+  license_name: string;
+  license_url: string | null;
+  audio_url?: string;
+};
+
 type Post = {
   id: string;
   user_id: string;
   content: string | null;
   image_path: string | null;
   created_at: string;
+  music_source: "upload" | "library" | null;
+  music_title: string | null;
+  music_artist: string | null;
+  music_storage_path: string | null;
+  music_provider: string | null;
+  music_track_id: string | null;
+  music_duration_seconds: number | null;
+  community_id?: string | null;
   author?: Profile;
   image_url?: string;
+  audio_url?: string;
   like_count?: number;
   comments?: Comment[];
 };
@@ -40,7 +61,22 @@ type FanRow = {
   creator_id: string;
 };
 
+type Community = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  created_by: string;
+  created_at: string;
+  member_count: number;
+  is_member: boolean;
+  role: "owner" | "member" | null;
+};
+
 const BUCKET = "rapter-media";
+const AUDIO_BUCKET = "rapter-audio";
+const MAX_AUDIO_SIZE = 15 * 1024 * 1024;
+const ALLOWED_AUDIO_TYPES = new Set(["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/webm", "audio/flac"]);
 
 // Generate temporary URLs for profile pictures stored in the private bucket.
 async function addAvatarUrls(items: Profile[]): Promise<Profile[]> {
@@ -78,6 +114,14 @@ export default function HomePage() {
   const [section, setSection] = useState("Home");
   const [postText, setPostText] = useState("");
   const [postFile, setPostFile] = useState<File | null>(null);
+  const [musicFile, setMusicFile] = useState<File | null>(null);
+  const [musicTitle, setMusicTitle] = useState("");
+  const [musicArtist, setMusicArtist] = useState("");
+  const [musicTracks, setMusicTracks] = useState<MusicTrack[]>([]);
+  const [musicSearch, setMusicSearch] = useState("");
+  const [selectedMusicTrack, setSelectedMusicTrack] = useState<MusicTrack | null>(null);
+  const [activeAudioPostId, setActiveAudioPostId] = useState<string | null>(null);
+  const audioRefs = useRef<Record<string, HTMLAudioElement | null>>({});
   const [profileFile, setProfileFile] = useState<File | null>(null);
 
   const [displayName, setDisplayName] = useState("");
@@ -86,6 +130,7 @@ export default function HomePage() {
 
   const [searchText, setSearchText] = useState("");
   const [searchResults, setSearchResults] = useState<Profile[]>([]);
+  const [recentSearches, setRecentSearches] = useState<Profile[]>([]);
   const [searching, setSearching] = useState(false);
 
   const [liked, setLiked] = useState<string[]>([]);
@@ -96,6 +141,16 @@ export default function HomePage() {
   const [openCommentsPostId, setOpenCommentsPostId] = useState<string | null>(null);
   const [publicProfile, setPublicProfile] = useState<Profile | null>(null);
 
+  const [communities, setCommunities] = useState<Community[]>([]);
+  const [communityName, setCommunityName] = useState("");
+  const [communityDescription, setCommunityDescription] = useState("");
+  const [creatingCommunity, setCreatingCommunity] = useState(false);
+  const [selectedCommunityId, setSelectedCommunityId] = useState<string | null>(null);
+  const [communityPostText, setCommunityPostText] = useState("");
+  const [communityPostFile, setCommunityPostFile] = useState<File | null>(null);
+  const [communityPostSaving, setCommunityPostSaving] = useState(false);
+  const [communityActionId, setCommunityActionId] = useState<string | null>(null);
+
   // Fan system state:
   // fanOfIds contains the creators that the current user is a fan of.
   const [fanStats, setFanStats] = useState<
@@ -103,6 +158,185 @@ export default function HomePage() {
   >({});
   const [fanOfIds, setFanOfIds] = useState<string[]>([]);
   const [fanLoading, setFanLoading] = useState<string[]>([]);
+
+  async function loadCommunities(uid: string) {
+    const [{ data: communityRows, error: communityError }, { data: membershipRows, error: membershipError }] = await Promise.all([
+      supabase.from("communities").select("id, name, slug, description, created_by, created_at").order("created_at", { ascending: false }),
+      supabase.from("community_members").select("community_id, user_id, role"),
+    ]);
+
+    if (communityError || membershipError) {
+      setMessage("Could not load communities: " + (communityError?.message || membershipError?.message));
+      return;
+    }
+
+    const memberships = membershipRows ?? [];
+    setCommunities((communityRows ?? []).map((community) => {
+      const members = memberships.filter((item) => item.community_id === community.id);
+      const mine = members.find((item) => item.user_id === uid);
+      return {
+        ...community,
+        member_count: members.length,
+        is_member: Boolean(mine),
+        role: (mine?.role as "owner" | "member" | undefined) ?? null,
+      };
+    }));
+  }
+
+  async function createCommunity() {
+    const name = communityName.trim();
+    const description = communityDescription.trim();
+    if (name.length < 3 || name.length > 60) {
+      setMessage("Community name must be between 3 and 60 characters.");
+      return;
+    }
+    if (description.length > 500) {
+      setMessage("Description must be 500 characters or fewer.");
+      return;
+    }
+
+    setCreatingCommunity(true);
+    setMessage("");
+    try {
+      const baseSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 45) || "community";
+      const slug = baseSlug + "-" + crypto.randomUUID().slice(0, 8);
+      const { data: created, error: createError } = await supabase
+        .from("communities")
+        .insert({ name, slug, description, created_by: userId })
+        .select("id")
+        .single();
+      if (createError) throw createError;
+
+      const { error: memberError } = await supabase.from("community_members").insert({
+        community_id: created.id,
+        user_id: userId,
+        role: "owner",
+      });
+      if (memberError) throw memberError;
+
+      setCommunityName("");
+      setCommunityDescription("");
+      setSelectedCommunityId(created.id);
+      await loadCommunities(userId);
+      setMessage("Your community has been created!");
+    } catch (error) {
+      setMessage("Could not create community: " + (error instanceof Error ? error.message : "Please try again."));
+    } finally {
+      setCreatingCommunity(false);
+    }
+  }
+
+  async function joinCommunity(communityId: string) {
+    setCommunityActionId(communityId);
+    setMessage("");
+    const { error } = await supabase.from("community_members").insert({
+      community_id: communityId,
+      user_id: userId,
+      role: "member",
+    });
+    if (error && error.code !== "23505") {
+      setMessage("Could not join community: " + error.message);
+    } else {
+      await loadCommunities(userId);
+      setMessage("You joined the community!");
+    }
+    setCommunityActionId(null);
+  }
+
+  async function leaveCommunity(communityId: string) {
+    const community = communities.find((item) => item.id === communityId);
+    if (!community || community.role === "owner") return;
+    setCommunityActionId(communityId);
+    const { error } = await supabase.from("community_members")
+      .delete()
+      .eq("community_id", communityId)
+      .eq("user_id", userId);
+    if (error) setMessage("Could not leave community: " + error.message);
+    else {
+      setSelectedCommunityId(null);
+      await loadCommunities(userId);
+      setMessage("You left the community.");
+    }
+    setCommunityActionId(null);
+  }
+
+  async function createCommunityPost() {
+    const content = communityPostText.trim();
+    if (!selectedCommunityId || (!content && !communityPostFile)) return;
+    setCommunityPostSaving(true);
+    setMessage("");
+    try {
+      const imagePath = communityPostFile ? await uploadImage(communityPostFile, "community-posts") : null;
+      const { error } = await supabase.from("posts").insert({
+      user_id: userId,
+      content: content || null,
+      image_path: imagePath,
+      community_id: selectedCommunityId,
+      music_source: null,
+      music_title: null,
+      music_artist: null,
+      music_storage_path: null,
+      music_provider: null,
+      music_track_id: null,
+      music_duration_seconds: null,
+      });
+      if (error) throw error;
+      setCommunityPostText("");
+      setCommunityPostFile(null);
+      await loadData(userId);
+      setMessage("Your community post has been published!");
+    } catch (error) {
+      setMessage("Could not publish to community: " + (error instanceof Error ? error.message : "Please try again."));
+    } finally {
+      setCommunityPostSaving(false);
+    }
+  }
+
+  async function loadSearchHistory(uid: string) {
+    const { data, error } = await supabase
+      .from("profile_search_history")
+      .select("searched_profile_id, searched_at")
+      .eq("user_id", uid)
+      .order("searched_at", { ascending: false })
+      .limit(12);
+
+    if (error) {
+      console.error("Could not load profile search history:", error.message);
+      return;
+    }
+
+    const ids = [...new Set((data ?? []).map((item) => item.searched_profile_id))];
+    if (ids.length === 0) {
+      setRecentSearches([]);
+      return;
+    }
+
+    const { data: people, error: peopleError } = await supabase
+      .from("profiles")
+      .select("id, display_name, username, bio, avatar_path")
+      .in("id", ids);
+
+    if (peopleError) {
+      console.error("Could not load searched profiles:", peopleError.message);
+      return;
+    }
+
+    const withAvatars = await addAvatarUrls((people ?? []) as Profile[]);
+    setRecentSearches(ids.map((id) => withAvatars.find((person) => person.id === id)).filter((person): person is Profile => Boolean(person)));
+  }
+
+  async function clearSearchHistory() {
+    const { error } = await supabase
+      .from("profile_search_history")
+      .delete()
+      .eq("user_id", userId);
+
+    if (error) {
+      setMessage("Could not clear search history: " + error.message);
+      return;
+    }
+    setRecentSearches([]);
+  }
 
   function openPublicProfile(person: Profile) {
     setPublicProfile(person);
@@ -173,6 +407,33 @@ export default function HomePage() {
       );
     }
 
+    const { data: trackData, error: trackError } = await supabase
+      .from("music_tracks")
+      .select("id, title, artist, genre, storage_path, duration_seconds, license_name, license_url")
+      .eq("is_published", true)
+      .eq("rights_confirmed", true)
+      .order("title", { ascending: true });
+
+    if (trackError) {
+      console.error("Could not load RAPTER Music Library:", trackError.message);
+      setMusicTracks([]);
+    } else {
+      const tracksWithUrls = await Promise.all(
+        ((trackData ?? []) as MusicTrack[]).map(async (track) => {
+          const { data, error } = await supabase.storage
+            .from(AUDIO_BUCKET)
+            .createSignedUrl(track.storage_path, 3600);
+          if (error) {
+            console.error("Could not create music preview URL:", error.message);
+            return { ...track, audio_url: "" };
+          }
+          return { ...track, audio_url: data?.signedUrl ?? "" };
+        })
+      );
+      setMusicTracks(tracksWithUrls);
+    }
+
+    const availableTracks = (trackData ?? []) as MusicTrack[];
     const rawPosts = (postData ?? []) as Post[];
     const authorIds = [...new Set(rawPosts.map((post) => post.user_id))];
 
@@ -200,10 +461,35 @@ export default function HomePage() {
           imageUrl = data?.signedUrl ?? "";
         }
 
+        let audioUrl = "";
+        if (post.music_source === "upload" && post.music_storage_path) {
+          const { data: audioData, error: audioError } = await supabase.storage
+            .from(AUDIO_BUCKET)
+            .createSignedUrl(post.music_storage_path, 3600);
+          if (audioError) {
+            console.error("Could not load post music:", audioError.message);
+          } else {
+            audioUrl = audioData?.signedUrl ?? "";
+          }
+        } else if (post.music_source === "library" && post.music_track_id) {
+          const track = availableTracks.find((item) => item.id === post.music_track_id);
+          if (track) {
+            const { data: audioData, error: audioError } = await supabase.storage
+              .from(AUDIO_BUCKET)
+              .createSignedUrl(track.storage_path, 3600);
+            if (audioError) {
+              console.error("Could not load library track:", audioError.message);
+            } else {
+              audioUrl = audioData?.signedUrl ?? "";
+            }
+          }
+        }
+
         return {
           ...post,
           author,
           image_url: imageUrl,
+          audio_url: audioUrl,
         };
       })
     );
@@ -301,6 +587,8 @@ export default function HomePage() {
       setUserId(data.user.id);
       setEmail(data.user.email ?? "");
       await loadData(data.user.id);
+      await loadSearchHistory(data.user.id);
+      await loadCommunities(data.user.id);
       setLoading(false);
     }
 
@@ -332,9 +620,33 @@ export default function HomePage() {
     return path;
   }
 
+  async function uploadAudio(file: File) {
+    if (!ALLOWED_AUDIO_TYPES.has(file.type)) {
+      throw new Error("Choose an MP3, MP4, AAC, OGG, WAV, WEBM, or FLAC audio file.");
+    }
+    if (file.size > MAX_AUDIO_SIZE) {
+      throw new Error("Audio files must be 15 MB or smaller.");
+    }
+    const extension = file.name.split(".").pop()?.toLowerCase() || "mp3";
+    const path = `${userId}/posts/${crypto.randomUUID()}.${extension}`;
+    const { error } = await supabase.storage
+      .from(AUDIO_BUCKET)
+      .upload(path, file, { contentType: file.type, upsert: false });
+    if (error) throw error;
+    return path;
+  }
+
   async function createPost() {
-    if (!postText.trim() && !postFile) {
-      setMessage("Write something or choose an image first.");
+    if (!postText.trim() && !postFile && !musicFile && !selectedMusicTrack) {
+      setMessage("Write something, choose an image, or add music first.");
+      return;
+    }
+    if (musicFile && !musicTitle.trim()) {
+      setMessage("Add a title for your uploaded audio.");
+      return;
+    }
+    if (musicFile && selectedMusicTrack) {
+      setMessage("Choose either an uploaded audio file or a library track, not both.");
       return;
     }
 
@@ -343,21 +655,59 @@ export default function HomePage() {
 
     try {
       let imagePath: string | null = null;
+      let audioPath: string | null = null;
 
-      if (postFile) {
-        imagePath = await uploadImage(postFile, "posts");
-      }
+      if (postFile) imagePath = await uploadImage(postFile, "posts");
+      if (musicFile) audioPath = await uploadAudio(musicFile);
+
+      const musicFields = selectedMusicTrack
+        ? {
+            music_source: "library",
+            music_title: selectedMusicTrack.title,
+            music_artist: selectedMusicTrack.artist,
+            music_storage_path: null,
+            music_provider: "rapter",
+            music_track_id: selectedMusicTrack.id,
+            music_duration_seconds: selectedMusicTrack.duration_seconds,
+          }
+        : musicFile
+          ? {
+              music_source: "upload",
+              music_title: musicTitle.trim(),
+              music_artist: musicArtist.trim() || null,
+              music_storage_path: audioPath,
+              music_provider: null,
+              music_track_id: null,
+              music_duration_seconds: null,
+            }
+          : {
+              music_source: null,
+              music_title: null,
+              music_artist: null,
+              music_storage_path: null,
+              music_provider: null,
+              music_track_id: null,
+              music_duration_seconds: null,
+            };
 
       const { error } = await supabase.from("posts").insert({
         user_id: userId,
         content: postText.trim(),
         image_path: imagePath,
+        ...musicFields,
       });
 
-      if (error) throw error;
+      if (error) {
+        if (audioPath) await supabase.storage.from(AUDIO_BUCKET).remove([audioPath]);
+        throw error;
+      }
 
       setPostText("");
       setPostFile(null);
+      setMusicFile(null);
+      setMusicTitle("");
+      setMusicArtist("");
+      setSelectedMusicTrack(null);
       await loadData(userId);
       setMessage("Your post has been published!");
     } catch (error) {
@@ -436,6 +786,24 @@ export default function HomePage() {
     } else {
       const peopleWithAvatars = await addAvatarUrls((data ?? []) as Profile[]);
       setSearchResults(peopleWithAvatars);
+
+      const searchedPeople = peopleWithAvatars.filter((person) => person.id !== userId);
+      if (searchedPeople.length > 0) {
+        const historyRows = searchedPeople.map((person) => ({
+          user_id: userId,
+          searched_profile_id: person.id,
+          searched_at: new Date().toISOString(),
+        }));
+        const { error: historyError } = await supabase
+          .from("profile_search_history")
+          .upsert(historyRows, { onConflict: "user_id,searched_profile_id" });
+
+        if (historyError) {
+          console.error("Could not save profile search history:", historyError.message);
+        } else {
+          await loadSearchHistory(userId);
+        }
+      }
     }
 
     setSearching(false);
@@ -443,6 +811,7 @@ export default function HomePage() {
 
   async function deletePost(postId: string) {
     if (!window.confirm("Delete this post permanently?")) return;
+    const postToDelete = posts.find((post) => post.id === postId);
 
     const { error } = await supabase
       .from("posts")
@@ -453,8 +822,44 @@ export default function HomePage() {
     if (error) {
       setMessage("Could not delete post: " + error.message);
     } else {
+      if (postToDelete?.music_source === "upload" && postToDelete.music_storage_path) {
+        const { error: storageError } = await supabase.storage
+          .from(AUDIO_BUCKET)
+          .remove([postToDelete.music_storage_path]);
+        if (storageError) console.error("Could not remove post audio:", storageError.message);
+      }
       setPosts((current) => current.filter((post) => post.id !== postId));
+      if (activeAudioPostId === postId) setActiveAudioPostId(null);
       setMessage("Post deleted.");
+    }
+  }
+
+  async function togglePostMusic(post: Post) {
+    const audio = audioRefs.current[post.id];
+    if (!audio || !post.audio_url) {
+      setMessage("This track is not available right now.");
+      return;
+    }
+
+    if (activeAudioPostId === post.id && !audio.paused) {
+      audio.pause();
+      setActiveAudioPostId(null);
+      return;
+    }
+
+    Object.entries(audioRefs.current).forEach(([id, player]) => {
+      if (id !== post.id && player) {
+        player.pause();
+        player.currentTime = 0;
+      }
+    });
+
+    try {
+      await audio.play();
+      setActiveAudioPostId(post.id);
+      setMessage("");
+    } catch {
+      setMessage("Your browser blocked playback. Press Play again to start the music.");
     }
   }
 
@@ -643,8 +1048,8 @@ export default function HomePage() {
 
   const visiblePosts =
     section === "History"
-      ? posts.filter((post) => post.user_id === userId)
-      : posts;
+      ? posts.filter((post) => post.user_id === userId && !post.community_id)
+      : posts.filter((post) => !post.community_id);
 
   return (
     <main className="min-h-screen bg-[#080d19] text-white">
@@ -693,9 +1098,11 @@ export default function HomePage() {
           <nav className="flex gap-2 overflow-x-auto pb-2 lg:sticky lg:top-24 lg:block lg:space-y-2">
             {[
               "Home",
+              "Scroll Feed",
               "Search Users",
               "Profile",
               "History",
+              "Music Library",
               "Communities",
             ].map((item) => (
               <button
@@ -708,9 +1115,11 @@ export default function HomePage() {
                 }`}
               >
                 {item === "Home" && "⌂ "}
+                {item === "Scroll Feed" && "↕ "}
                 {item === "Search Users" && "⌕ "}
                 {item === "Profile" && "◉ "}
                 {item === "History" && "↺ "}
+                {item === "Music Library" && "♫ "}
                 {item === "Communities" && "◇ "}
                 {item}
               </button>
@@ -905,6 +1314,27 @@ export default function HomePage() {
                     {post.image_url && (
                       <img src={post.image_url} alt="Post" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />
                     )}
+                    {post.music_title && (
+                      <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/10 bg-[#080d19] p-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300">♫</div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold">{post.music_title}</p>
+                          <p className="truncate text-xs text-gray-400">{post.music_artist || "RAPTER Music"}</p>
+                        </div>
+                        <button onClick={() => togglePostMusic(post)} disabled={!post.audio_url} className="rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
+                          {activeAudioPostId === post.id ? "Pause" : "Play"}
+                        </button>
+                        <audio
+                          ref={(element) => { audioRefs.current[post.id] = element; }}
+                          src={post.audio_url || undefined}
+                          preload="none"
+                          onPlay={() => setActiveAudioPostId(post.id)}
+                          onPause={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          onEnded={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          className="hidden"
+                        />
+                      </div>
+                    )}
                     <div className="mt-4 flex gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
                       <span>♥ {post.like_count ?? 0} likes</span>
                       <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
@@ -918,6 +1348,47 @@ export default function HomePage() {
                   <p className="rounded-xl border border-white/10 bg-[#111a2b] p-8 text-center text-gray-400">
                     No posts yet.
                   </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {section === "Music Library" && (
+            <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+              <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-2xl font-bold">RAPTER Music Library</h2>
+                  <p className="mt-1 text-sm text-gray-400">Preview licensed tracks and attach them to your posts.</p>
+                </div>
+                <button onClick={() => setSection("Home")} className="rounded-lg border border-white/10 px-4 py-2 text-sm hover:bg-white/5">Back to feed</button>
+              </div>
+              <input
+                value={musicSearch}
+                onChange={(event) => setMusicSearch(event.target.value)}
+                placeholder="Search tracks or artists..."
+                aria-label="Search music tracks"
+                className="mb-4 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500"
+              />
+              <div className="space-y-3">
+                {musicTracks.filter((track) => `${track.title} ${track.artist ?? ""} ${track.genre ?? ""}`.toLowerCase().includes(musicSearch.toLowerCase())).map((track) => (
+                  <div key={track.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-[#080d19] p-4">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold">{track.title}</p>
+                      <p className="text-sm text-gray-400">{track.artist || "Unknown artist"}{track.genre ? ` · ${track.genre}` : ""}</p>
+                      <p className="mt-1 text-xs text-gray-500">License: {track.license_name}</p>
+                    </div>
+                    {track.audio_url ? <audio controls preload="none" src={track.audio_url} className="h-9 max-w-full" /> : <span className="text-xs text-gray-500">Preview unavailable</span>}
+                    <button
+                      onClick={() => { setSelectedMusicTrack(track); setMusicFile(null); setMusicTitle(""); setMusicArtist(""); setSection("Home"); setMessage(`Selected “${track.title}” for your next post.`); }}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
+                    >Use track</button>
+                  </div>
+                ))}
+                {musicTracks.filter((track) => `${track.title} ${track.artist ?? ""} ${track.genre ?? ""}`.toLowerCase().includes(musicSearch.toLowerCase())).length === 0 && (
+                  <div className="rounded-xl border border-dashed border-white/15 p-8 text-center">
+                    <p className="font-semibold text-gray-200">No tracks in the library yet</p>
+                    <p className="mt-2 text-sm text-gray-400">RAPTER's catalog will appear here when licensed audio tracks are added by the library manager.</p>
+                  </div>
                 )}
               </div>
             </div>
@@ -947,6 +1418,40 @@ export default function HomePage() {
                 >
                   {searching ? "..." : "Search"}
                 </button>
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-white/10 bg-[#111a2b] p-4">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="font-semibold">Recently searched profiles</h3>
+                  {recentSearches.length > 0 && (
+                    <button onClick={clearSearchHistory} className="text-xs text-gray-400 hover:text-red-300">
+                      Clear history
+                    </button>
+                  )}
+                </div>
+                {recentSearches.length > 0 ? (
+                  <div className="flex gap-3 overflow-x-auto pb-2">
+                    {recentSearches.map((person) => (
+                      <button
+                        key={person.id}
+                        onClick={() => openPublicProfile(person)}
+                        className="flex w-28 shrink-0 flex-col items-center gap-2 rounded-xl border border-white/10 bg-[#080d19] p-3 text-center hover:border-blue-500/50"
+                      >
+                        {person.avatar_url ? (
+                          <img src={person.avatar_url} alt={person.display_name || "Profile"} className="h-12 w-12 rounded-full object-cover" />
+                        ) : (
+                          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-300">
+                            {(person.display_name || person.username || "R").charAt(0).toUpperCase()}
+                          </span>
+                        )}
+                        <span className="w-full truncate text-xs font-medium">{person.display_name || "RAPTER user"}</span>
+                        <span className="w-full truncate text-[11px] text-gray-500">{person.username ? `@${person.username}` : "Profile"}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500">Profiles you find in search will appear here.</p>
+                )}
               </div>
 
               <div className="mt-5 space-y-3">
@@ -999,16 +1504,18 @@ export default function HomePage() {
             </div>
           )}
 
-          {(section === "Home" || section === "History") && (
+          {(section === "Home" || section === "History" || section === "Scroll Feed") && (
             <>
               <div className="mb-6">
                 <h2 className="text-3xl font-bold">
-                  {section === "History" ? "Your Post History" : "Your Feed"}
+                  {section === "History" ? "Your Post History" : section === "Scroll Feed" ? "Scroll Feed" : "Your Feed"}
                 </h2>
                 <p className="mt-1 text-sm text-gray-400">
                   {section === "History"
                     ? "All the posts you have published."
-                    : "Discover ideas. Share experiences. Build communities."}
+                    : section === "Scroll Feed"
+                      ? "A dedicated vertical scrolling experience. Scroll to discover more posts."
+                      : "Discover ideas. Share experiences. Build communities."}
                 </p>
               </div>
 
@@ -1023,11 +1530,32 @@ export default function HomePage() {
                     className="w-full resize-none rounded-xl border border-white/10 bg-[#080d19] p-4 text-sm outline-none focus:border-blue-500"
                   />
 
-                  {postFile && (
-                    <p className="mt-2 text-xs text-blue-300">
-                      Selected image: {postFile.name}
-                    </p>
+                  {postFile && <p className="mt-2 text-xs text-blue-300">Selected image: {postFile.name}</p>}
+
+                  {selectedMusicTrack && (
+                    <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-blue-500/30 bg-blue-500/10 p-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold">{selectedMusicTrack.title}</p>
+                        <p className="text-xs text-gray-400">{selectedMusicTrack.artist || "Unknown artist"} · RAPTER Music Library</p>
+                      </div>
+                      <button onClick={() => setSelectedMusicTrack(null)} className="text-xs text-red-300">Remove</button>
+                    </div>
                   )}
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-white/10 p-3">
+                      <p className="mb-2 text-sm font-semibold">Choose from Music Library</p>
+                      <button onClick={() => setSection("Music Library")} className="w-full rounded-lg border border-blue-500/40 px-3 py-2 text-sm text-blue-300 hover:bg-blue-500/10">Browse tracks</button>
+                    </div>
+                    <div className="rounded-xl border border-white/10 p-3">
+                      <p className="mb-2 text-sm font-semibold">Upload your own audio</p>
+                      <input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav,audio/webm,audio/flac" onChange={(event) => { setMusicFile(event.target.files?.[0] ?? null); setSelectedMusicTrack(null); }} className="block w-full text-xs text-gray-400" />
+                      {musicFile && <p className="mt-2 text-xs text-blue-300">{musicFile.name}</p>}
+                      <input value={musicTitle} onChange={(event) => setMusicTitle(event.target.value)} placeholder="Audio title" aria-label="Audio title" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-2 text-sm" />
+                      <input value={musicArtist} onChange={(event) => setMusicArtist(event.target.value)} placeholder="Artist (optional)" aria-label="Audio artist" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-2 text-sm" />
+                      <p className="mt-1 text-xs text-gray-500">15 MB max. Upload only audio you own or have permission to use.</p>
+                    </div>
+                  </div>
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                     <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5">
@@ -1053,11 +1581,13 @@ export default function HomePage() {
                 </div>
               )}
 
-              <div className="space-y-5">
+              <div className={section === "Scroll Feed" ? "h-[calc(100vh-230px)] min-h-[520px] snap-y snap-mandatory space-y-5 overflow-y-auto overscroll-contain rounded-2xl pr-2" : "space-y-5"}>
                 {visiblePosts.map((post) => (
                   <article
                     key={post.id}
-                    className="rounded-2xl border border-white/10 bg-[#111a2b] p-5"
+                    className={section === "Scroll Feed"
+                      ? "min-h-[calc(100vh-250px)] snap-start rounded-2xl border border-white/10 bg-[#111a2b] p-5"
+                      : "rounded-2xl border border-white/10 bg-[#111a2b] p-5"}
                   >
                     <div className="flex items-center gap-3">
                       {post.author?.avatar_url ? (
@@ -1121,8 +1651,32 @@ export default function HomePage() {
                       <img
                         src={post.image_url}
                         alt="Post image"
-                        className="mt-4 max-h-[500px] w-full rounded-xl object-contain"
+                        className={section === "Scroll Feed"
+                          ? "mt-4 max-h-[58vh] w-full rounded-xl object-contain"
+                          : "mt-4 max-h-[500px] w-full rounded-xl object-contain"}
                       />
+                    )}
+
+                    {post.music_title && (
+                      <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/10 bg-[#080d19] p-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300">♫</div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold">{post.music_title}</p>
+                          <p className="truncate text-xs text-gray-400">{post.music_artist || "RAPTER Music"}</p>
+                        </div>
+                        <button onClick={() => togglePostMusic(post)} disabled={!post.audio_url} className="rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
+                          {activeAudioPostId === post.id ? "Pause" : "Play"}
+                        </button>
+                        <audio
+                          ref={(element) => { audioRefs.current[post.id] = element; }}
+                          src={post.audio_url || undefined}
+                          preload="none"
+                          onPlay={() => setActiveAudioPostId(post.id)}
+                          onPause={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          onEnded={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          className="hidden"
+                        />
+                      </div>
                     )}
 
                     <div className="mt-5 flex gap-6 border-t border-white/10 pt-4 text-sm text-gray-400">
@@ -1163,11 +1717,91 @@ export default function HomePage() {
           )}
 
           {section === "Communities" && (
-            <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
-              <h2 className="text-3xl font-bold">Communities</h2>
-              <p className="mt-3 text-gray-400">
-                Community creation and joining are coming next.
-              </p>
+            <div className="space-y-5">
+              {selectedCommunityId ? (() => {
+                const community = communities.find((item) => item.id === selectedCommunityId);
+                if (!community) return <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">Community not found. <button onClick={() => setSelectedCommunityId(null)} className="ml-2 text-blue-400">Back</button></div>;
+                const communityPosts = posts.filter((post) => post.community_id === community.id);
+                return (
+                  <>
+                    <button onClick={() => setSelectedCommunityId(null)} className="text-sm text-blue-400 hover:text-blue-300">← All communities</button>
+                    <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-xs uppercase tracking-widest text-blue-400">RAPTER COMMUNITY</p>
+                          <h2 className="mt-2 break-words text-2xl font-bold">{community.name}</h2>
+                          <p className="mt-1 text-sm text-gray-400">{community.member_count} members · /{community.slug}</p>
+                          {community.description && <p className="mt-3 whitespace-pre-wrap text-sm text-gray-300">{community.description}</p>}
+                        </div>
+                        {community.role === "owner" ? (
+                          <span className="rounded-full bg-blue-500/15 px-3 py-2 text-xs text-blue-300">Community owner</span>
+                        ) : community.is_member ? (
+                          <button disabled={communityActionId === community.id} onClick={() => leaveCommunity(community.id)} className="rounded-xl border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5 disabled:opacity-50">{communityActionId === community.id ? "Please wait..." : "Leave community"}</button>
+                        ) : (
+                          <button disabled={communityActionId === community.id} onClick={() => joinCommunity(community.id)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{communityActionId === community.id ? "Joining..." : "Join community"}</button>
+                        )}
+                      </div>
+                    </div>
+                    {community.is_member && (
+                      <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                        <h3 className="mb-3 font-semibold">Share with this community</h3>
+                        <textarea value={communityPostText} onChange={(event) => setCommunityPostText(event.target.value)} rows={3} maxLength={3000} placeholder="Share an idea with community members..." className="w-full resize-y rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500" />
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label className="cursor-pointer rounded-lg border border-white/10 px-3 py-2 text-xs text-gray-300 hover:bg-white/5">＋ Add image<input type="file" accept="image/*" className="hidden" onChange={(event) => setCommunityPostFile(event.target.files?.[0] ?? null)} /></label>
+                            {communityPostFile && <span className="max-w-48 truncate text-xs text-blue-300">{communityPostFile.name}</span>}
+                            <span className="text-xs text-gray-500">{communityPostText.length}/3000</span>
+                          </div>
+                          <button disabled={communityPostSaving || (!communityPostText.trim() && !communityPostFile)} onClick={createCommunityPost} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{communityPostSaving ? "Publishing..." : "Publish post"}</button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="space-y-3">
+                      <h3 className="text-lg font-semibold">Community discussions</h3>
+                      {communityPosts.map((post) => (
+                        <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                          <div className="mb-3 flex items-center gap-3">
+                            {post.author?.avatar_url ? <img src={post.author.avatar_url} alt="" className="h-9 w-9 rounded-full object-cover" /> : <div className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-300">{(post.author?.display_name || post.author?.username || "R").charAt(0).toUpperCase()}</div>}
+                            <div className="min-w-0"><p className="text-sm font-semibold">{post.author?.display_name || post.author?.username || "RAPTER member"}</p><p className="text-xs text-gray-500">{formatDate(post.created_at)}</p></div>
+                          </div>
+                          {post.content && <p className="whitespace-pre-wrap break-words text-sm leading-6 text-gray-200">{post.content}</p>}
+                          {post.image_url && <img src={post.image_url} alt="Community post" className="mt-3 max-h-[480px] w-full rounded-xl object-contain" />}
+                        </article>
+                      ))}
+                      {communityPosts.length === 0 && <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-8 text-center text-sm text-gray-400">{community.is_member ? "No discussions yet. Start the conversation!" : "Join this community to participate in discussions."}</div>}
+                    </div>
+                  </>
+                );
+              })() : (
+                <>
+                  <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
+                    <h2 className="text-2xl font-bold">Discover communities</h2>
+                    <p className="mt-2 text-sm text-gray-400">Find your people, share ideas, and build something together.</p>
+                    <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                      <input value={communityName} onChange={(event) => setCommunityName(event.target.value)} maxLength={60} placeholder="Community name" className="rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500" />
+                      <input value={communityDescription} onChange={(event) => setCommunityDescription(event.target.value)} maxLength={500} placeholder="Short description (optional)" className="rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500" />
+                    </div>
+                    <button disabled={creatingCommunity || communityName.trim().length < 3} onClick={createCommunity} className="mt-3 rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{creatingCommunity ? "Creating..." : "＋ Create community"}</button>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {communities.map((community) => (
+                      <article key={community.id} className="flex flex-col rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                        <div className="flex-1">
+                          <p className="text-xs uppercase tracking-widest text-blue-400">COMMUNITY</p>
+                          <h3 className="mt-2 text-lg font-bold">{community.name}</h3>
+                          <p className="mt-1 text-xs text-gray-500">{community.member_count} members · /{community.slug}</p>
+                          {community.description && <p className="mt-3 line-clamp-3 text-sm text-gray-400">{community.description}</p>}
+                        </div>
+                        <div className="mt-5 flex flex-wrap items-center gap-2">
+                          <button onClick={() => setSelectedCommunityId(community.id)} className="rounded-xl border border-white/10 px-4 py-2 text-sm hover:bg-white/5">Open community</button>
+                          {community.is_member ? <span className="text-xs text-emerald-300">{community.role === "owner" ? "Owner" : "Joined"}</span> : <button disabled={communityActionId === community.id} onClick={() => joinCommunity(community.id)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{communityActionId === community.id ? "Joining..." : "Join"}</button>}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                  {communities.length === 0 && <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-8 text-center text-sm text-gray-400">No communities yet. Create the first one!</div>}
+                </>
+              )}
             </div>
           )}
         </section>
@@ -1189,12 +1823,13 @@ export default function HomePage() {
             <p className="mt-3 text-sm text-gray-400">
               Find people who share your interests.
             </p>
-            {["Technology", "Creative Minds", "Gaming", "Science"].map(
-              (name) => (
-                <div key={name} className="mt-4 text-sm text-gray-300">
-                  ◈ {name}
-                </div>
-              )
+            {communities.filter((community) => community.is_member).slice(0, 5).map((community) => (
+              <button key={community.id} onClick={() => { setSection("Communities"); setSelectedCommunityId(community.id); }} className="mt-4 block w-full truncate text-left text-sm text-gray-300 hover:text-blue-300">
+                ◈ {community.name}
+              </button>
+            ))}
+            {communities.every((community) => !community.is_member) && (
+              <button onClick={() => setSection("Communities")} className="mt-4 text-sm text-blue-400">Discover communities →</button>
             )}
           </div>
 
