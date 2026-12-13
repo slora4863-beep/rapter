@@ -1089,6 +1089,27 @@ export default function HomePage() {
                     {post.image_url && (
                       <img src={post.image_url} alt="Post" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />
                     )}
+                    {post.music_title && (
+                      <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/10 bg-[#080d19] p-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-300">♫</div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold">{post.music_title}</p>
+                          <p className="truncate text-xs text-gray-400">{post.music_artist || "RAPTER Music"}</p>
+                        </div>
+                        <button onClick={() => togglePostMusic(post)} disabled={!post.audio_url} className="rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40">
+                          {activeAudioPostId === post.id ? "Pause" : "Play"}
+                        </button>
+                        <audio
+                          ref={(element) => { audioRefs.current[post.id] = element; }}
+                          src={post.audio_url || undefined}
+                          preload="none"
+                          onPlay={() => setActiveAudioPostId(post.id)}
+                          onPause={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          onEnded={() => setActiveAudioPostId((current) => current === post.id ? null : current)}
+                          className="hidden"
+                        />
+                      </div>
+                    )}
                     <div className="mt-4 flex gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
                       <span>♥ {post.like_count ?? 0} likes</span>
                       <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
