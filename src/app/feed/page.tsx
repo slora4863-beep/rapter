@@ -63,7 +63,7 @@ type FanRow = {
 const BUCKET = "rapter-media";
 const AUDIO_BUCKET = "rapter-audio";
 const MAX_AUDIO_SIZE = 15 * 1024 * 1024;
-const ALLOWED_AUDIO_TYPES = new Set(["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/webm", "audio/flac", "audio/x-wav"]);
+const ALLOWED_AUDIO_TYPES = new Set(["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/webm", "audio/flac"]);
 
 // Generate temporary URLs for profile pictures stored in the private bucket.
 async function addAvatarUrls(items: Profile[]): Promise<Profile[]> {
