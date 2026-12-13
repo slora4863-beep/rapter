@@ -147,6 +147,7 @@ export default function HomePage() {
   const [creatingCommunity, setCreatingCommunity] = useState(false);
   const [selectedCommunityId, setSelectedCommunityId] = useState<string | null>(null);
   const [communityPostText, setCommunityPostText] = useState("");
+  const [communityPostFile, setCommunityPostFile] = useState<File | null>(null);
   const [communityPostSaving, setCommunityPostSaving] = useState(false);
   const [communityActionId, setCommunityActionId] = useState<string | null>(null);
 
@@ -261,13 +262,15 @@ export default function HomePage() {
 
   async function createCommunityPost() {
     const content = communityPostText.trim();
-    if (!selectedCommunityId || !content) return;
+    if (!selectedCommunityId || (!content && !communityPostFile)) return;
     setCommunityPostSaving(true);
     setMessage("");
-    const { error } = await supabase.from("posts").insert({
+    try {
+      const imagePath = communityPostFile ? await uploadImage(communityPostFile, "community-posts") : null;
+      const { error } = await supabase.from("posts").insert({
       user_id: userId,
-      content,
-      image_path: null,
+      content: content || null,
+      image_path: imagePath,
       community_id: selectedCommunityId,
       music_source: null,
       music_title: null,
@@ -276,14 +279,17 @@ export default function HomePage() {
       music_provider: null,
       music_track_id: null,
       music_duration_seconds: null,
-    });
-    if (error) setMessage("Could not publish to community: " + error.message);
-    else {
+      });
+      if (error) throw error;
       setCommunityPostText("");
+      setCommunityPostFile(null);
       await loadData(userId);
       setMessage("Your community post has been published!");
+    } catch (error) {
+      setMessage("Could not publish to community: " + (error instanceof Error ? error.message : "Please try again."));
+    } finally {
+      setCommunityPostSaving(false);
     }
-    setCommunityPostSaving(false);
   }
 
   async function loadSearchHistory(uid: string) {
@@ -1740,9 +1746,13 @@ export default function HomePage() {
                       <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
                         <h3 className="mb-3 font-semibold">Share with this community</h3>
                         <textarea value={communityPostText} onChange={(event) => setCommunityPostText(event.target.value)} rows={3} maxLength={3000} placeholder="Share an idea with community members..." className="w-full resize-y rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500" />
-                        <div className="mt-3 flex items-center justify-between gap-3">
-                          <span className="text-xs text-gray-500">{communityPostText.length}/3000</span>
-                          <button disabled={communityPostSaving || !communityPostText.trim()} onClick={createCommunityPost} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{communityPostSaving ? "Publishing..." : "Publish post"}</button>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label className="cursor-pointer rounded-lg border border-white/10 px-3 py-2 text-xs text-gray-300 hover:bg-white/5">＋ Add image<input type="file" accept="image/*" className="hidden" onChange={(event) => setCommunityPostFile(event.target.files?.[0] ?? null)} /></label>
+                            {communityPostFile && <span className="max-w-48 truncate text-xs text-blue-300">{communityPostFile.name}</span>}
+                            <span className="text-xs text-gray-500">{communityPostText.length}/3000</span>
+                          </div>
+                          <button disabled={communityPostSaving || (!communityPostText.trim() && !communityPostFile)} onClick={createCommunityPost} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{communityPostSaving ? "Publishing..." : "Publish post"}</button>
                         </div>
                       </div>
                     )}
