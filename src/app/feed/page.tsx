@@ -117,6 +117,7 @@ export default function HomePage() {
 
   const [searchText, setSearchText] = useState("");
   const [searchResults, setSearchResults] = useState<Profile[]>([]);
+  const [recentSearches, setRecentSearches] = useState<Profile[]>([]);
   const [searching, setSearching] = useState(false);
 
   const [liked, setLiked] = useState<string[]>([]);
@@ -134,6 +135,52 @@ export default function HomePage() {
   >({});
   const [fanOfIds, setFanOfIds] = useState<string[]>([]);
   const [fanLoading, setFanLoading] = useState<string[]>([]);
+
+  async function loadSearchHistory(uid: string) {
+    const { data, error } = await supabase
+      .from("profile_search_history")
+      .select("searched_profile_id, searched_at")
+      .eq("user_id", uid)
+      .order("searched_at", { ascending: false })
+      .limit(12);
+
+    if (error) {
+      console.error("Could not load profile search history:", error.message);
+      return;
+    }
+
+    const ids = [...new Set((data ?? []).map((item) => item.searched_profile_id))];
+    if (ids.length === 0) {
+      setRecentSearches([]);
+      return;
+    }
+
+    const { data: people, error: peopleError } = await supabase
+      .from("profiles")
+      .select("id, display_name, username, bio, avatar_path")
+      .in("id", ids);
+
+    if (peopleError) {
+      console.error("Could not load searched profiles:", peopleError.message);
+      return;
+    }
+
+    const withAvatars = await addAvatarUrls((people ?? []) as Profile[]);
+    setRecentSearches(ids.map((id) => withAvatars.find((person) => person.id === id)).filter((person): person is Profile => Boolean(person)));
+  }
+
+  async function clearSearchHistory() {
+    const { error } = await supabase
+      .from("profile_search_history")
+      .delete()
+      .eq("user_id", userId);
+
+    if (error) {
+      setMessage("Could not clear search history: " + error.message);
+      return;
+    }
+    setRecentSearches([]);
+  }
 
   function openPublicProfile(person: Profile) {
     setPublicProfile(person);
@@ -384,6 +431,7 @@ export default function HomePage() {
       setUserId(data.user.id);
       setEmail(data.user.email ?? "");
       await loadData(data.user.id);
+      await loadSearchHistory(data.user.id);
       setLoading(false);
     }
 
@@ -581,6 +629,24 @@ export default function HomePage() {
     } else {
       const peopleWithAvatars = await addAvatarUrls((data ?? []) as Profile[]);
       setSearchResults(peopleWithAvatars);
+
+      const searchedPeople = peopleWithAvatars.filter((person) => person.id !== userId);
+      if (searchedPeople.length > 0) {
+        const historyRows = searchedPeople.map((person) => ({
+          user_id: userId,
+          searched_profile_id: person.id,
+          searched_at: new Date().toISOString(),
+        }));
+        const { error: historyError } = await supabase
+          .from("profile_search_history")
+          .upsert(historyRows, { onConflict: "user_id,searched_profile_id" });
+
+        if (historyError) {
+          console.error("Could not save profile search history:", historyError.message);
+        } else {
+          await loadSearchHistory(userId);
+        }
+      }
     }
 
     setSearching(false);
@@ -875,6 +941,7 @@ export default function HomePage() {
           <nav className="flex gap-2 overflow-x-auto pb-2 lg:sticky lg:top-24 lg:block lg:space-y-2">
             {[
               "Home",
+              "Scroll Feed",
               "Search Users",
               "Profile",
               "History",
@@ -891,6 +958,7 @@ export default function HomePage() {
                 }`}
               >
                 {item === "Home" && "⌂ "}
+                {item === "Scroll Feed" && "↕ "}
                 {item === "Search Users" && "⌕ "}
                 {item === "Profile" && "◉ "}
                 {item === "History" && "↺ "}
@@ -1195,6 +1263,40 @@ export default function HomePage() {
                 </button>
               </div>
 
+              <div className="mt-5 rounded-2xl border border-white/10 bg-[#111a2b] p-4">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="font-semibold">Recently searched profiles</h3>
+                  {recentSearches.length > 0 && (
+                    <button onClick={clearSearchHistory} className="text-xs text-gray-400 hover:text-red-300">
+                      Clear history
+                    </button>
+                  )}
+                </div>
+                {recentSearches.length > 0 ? (
+                  <div className="flex gap-3 overflow-x-auto pb-2">
+                    {recentSearches.map((person) => (
+                      <button
+                        key={person.id}
+                        onClick={() => openPublicProfile(person)}
+                        className="flex w-28 shrink-0 flex-col items-center gap-2 rounded-xl border border-white/10 bg-[#080d19] p-3 text-center hover:border-blue-500/50"
+                      >
+                        {person.avatar_url ? (
+                          <img src={person.avatar_url} alt={person.display_name || "Profile"} className="h-12 w-12 rounded-full object-cover" />
+                        ) : (
+                          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-300">
+                            {(person.display_name || person.username || "R").charAt(0).toUpperCase()}
+                          </span>
+                        )}
+                        <span className="w-full truncate text-xs font-medium">{person.display_name || "RAPTER user"}</span>
+                        <span className="w-full truncate text-[11px] text-gray-500">{person.username ? `@${person.username}` : "Profile"}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-500">Profiles you find in search will appear here.</p>
+                )}
+              </div>
+
               <div className="mt-5 space-y-3">
                 {searchResults.map((person) => (
                   <div
@@ -1245,16 +1347,18 @@ export default function HomePage() {
             </div>
           )}
 
-          {(section === "Home" || section === "History") && (
+          {(section === "Home" || section === "History" || section === "Scroll Feed") && (
             <>
               <div className="mb-6">
                 <h2 className="text-3xl font-bold">
-                  {section === "History" ? "Your Post History" : "Your Feed"}
+                  {section === "History" ? "Your Post History" : section === "Scroll Feed" ? "Scroll Feed" : "Your Feed"}
                 </h2>
                 <p className="mt-1 text-sm text-gray-400">
                   {section === "History"
                     ? "All the posts you have published."
-                    : "Discover ideas. Share experiences. Build communities."}
+                    : section === "Scroll Feed"
+                      ? "A dedicated vertical scrolling experience. Scroll to discover more posts."
+                      : "Discover ideas. Share experiences. Build communities."}
                 </p>
               </div>
 
@@ -1320,11 +1424,13 @@ export default function HomePage() {
                 </div>
               )}
 
-              <div className="space-y-5">
+              <div className={section === "Scroll Feed" ? "h-[calc(100vh-230px)] min-h-[520px] snap-y snap-mandatory space-y-5 overflow-y-auto overscroll-contain rounded-2xl pr-2" : "space-y-5"}>
                 {visiblePosts.map((post) => (
                   <article
                     key={post.id}
-                    className="rounded-2xl border border-white/10 bg-[#111a2b] p-5"
+                    className={section === "Scroll Feed"
+                      ? "min-h-[calc(100vh-250px)] snap-start rounded-2xl border border-white/10 bg-[#111a2b] p-5"
+                      : "rounded-2xl border border-white/10 bg-[#111a2b] p-5"}
                   >
                     <div className="flex items-center gap-3">
                       {post.author?.avatar_url ? (
@@ -1388,7 +1494,9 @@ export default function HomePage() {
                       <img
                         src={post.image_url}
                         alt="Post image"
-                        className="mt-4 max-h-[500px] w-full rounded-xl object-contain"
+                        className={section === "Scroll Feed"
+                          ? "mt-4 max-h-[58vh] w-full rounded-xl object-contain"
+                          : "mt-4 max-h-[500px] w-full rounded-xl object-contain"}
                       />
                     )}
 
