@@ -33,11 +33,16 @@ type Post = {
   user_id: string;
   content: string | null;
   image_path: string | null;
+  music_storage_path?: string | null;
+  music_title?: string | null;
+  music_artist?: string | null;
   community_id?: string | null;
   created_at: string;
   author?: Profile;
   image_url?: string;
+  audio_url?: string;
   like_count?: number;
+  view_count?: number;
   comments?: Comment[];
 };
 
@@ -92,6 +97,10 @@ export default function HomePage() {
   const [section, setSection] = useState("Home");
   const [postText, setPostText] = useState("");
   const [postFile, setPostFile] = useState<File | null>(null);
+  const [postAudioFile, setPostAudioFile] = useState<File | null>(null);
+  const [musicTitle, setMusicTitle] = useState("");
+  const [musicArtist, setMusicArtist] = useState("");
+  const [viewedPostIds, setViewedPostIds] = useState<string[]>([]);
   const [profileFile, setProfileFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [profileTheme, setProfileTheme] = useState("midnight");
@@ -236,6 +245,7 @@ export default function HomePage() {
       rawPosts.map(async (post) => {
         const author = profiles.find((item) => item.id === post.user_id);
         let imageUrl = "";
+        let audioUrl = "";
 
         if (post.image_path) {
           const { data } = await supabase.storage
@@ -244,12 +254,11 @@ export default function HomePage() {
 
           imageUrl = data?.signedUrl ?? "";
         }
-
-        return {
-          ...post,
-          author,
-          image_url: imageUrl,
-        };
+        if (post.music_storage_path) {
+          const { data } = await supabase.storage.from("rapter-audio").createSignedUrl(post.music_storage_path, 3600);
+          audioUrl = data?.signedUrl ?? "";
+        }
+        return { ...post, author, image_url: imageUrl, audio_url: audioUrl };
       })
     );
 
@@ -275,6 +284,10 @@ export default function HomePage() {
     }
 
     const likeRows = likeData ?? [];
+    const { data: viewRows, error: viewError } = await supabase.from("post_views").select("post_id").in("post_id", postIds);
+    if (viewError) console.error("Could not load post views:", viewError.message);
+    const viewCounts = new Map<string, number>();
+    for (const view of viewRows ?? []) viewCounts.set(view.post_id, (viewCounts.get(view.post_id) ?? 0) + 1);
     const counts = new Map<string, number>();
 
     for (const like of likeRows) {
@@ -327,6 +340,7 @@ export default function HomePage() {
       enrichedPosts.map((post) => ({
         ...post,
         like_count: counts.get(post.id) ?? 0,
+        view_count: viewCounts.get(post.id) ?? 0,
         comments: enrichedComments.filter(
           (comment) => comment.post_id === post.id
         ),
@@ -566,8 +580,30 @@ export default function HomePage() {
     return path;
   }
 
+  async function uploadAudio(file: File) {
+    const allowed = ["audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav", "audio/webm", "audio/flac"];
+    if (!allowed.includes(file.type)) throw new Error("Choose an MP3, M4A, AAC, OGG, WAV, WEBM, or FLAC audio file.");
+    if (file.size > 15 * 1024 * 1024) throw new Error("Songs must be 15 MB or smaller.");
+    const extension = file.name.split(".").pop()?.toLowerCase() || "mp3";
+    const path = `${userId}/songs/${crypto.randomUUID()}.${extension}`;
+    const { error } = await supabase.storage.from("rapter-audio").upload(path, file, { contentType: file.type });
+    if (error) throw error;
+    return path;
+  }
+
+  async function recordPostView(postId: string) {
+    if (!userId || viewedPostIds.includes(postId)) return;
+    const target = posts.find(post => post.id === postId);
+    if (!target || target.user_id === userId) return;
+    setViewedPostIds(old => old.includes(postId) ? old : [...old, postId]);
+    const { error } = await supabase.from("post_views").upsert({ post_id: postId, viewer_id: userId }, { onConflict: "post_id,viewer_id", ignoreDuplicates: true });
+    if (error) { console.error("Could not record post view:", error.message); return; }
+    const { count } = await supabase.from("post_views").select("id", { count: "exact", head: true }).eq("post_id", postId);
+    setPosts(old => old.map(post => post.id === postId ? { ...post, view_count: count ?? post.view_count ?? 0 } : post));
+  }
+
   async function createPost(communityId: string | null = null) {
-    if (!postText.trim() && !postFile) {
+    if (!postText.trim() && !postFile && !postAudioFile) {
       setMessage("Write something or choose an image first.");
       return;
     }
@@ -577,15 +613,17 @@ export default function HomePage() {
 
     try {
       let imagePath: string | null = null;
-
-      if (postFile) {
-        imagePath = await uploadImage(postFile, "posts");
-      }
-
+      let audioPath: string | null = null;
+      if (postFile) imagePath = await uploadImage(postFile, "posts");
+      if (postAudioFile) audioPath = await uploadAudio(postAudioFile);
       const { error } = await supabase.from("posts").insert({
         user_id: userId,
         content: postText.trim(),
         image_path: imagePath,
+        music_source: audioPath ? "upload" : null,
+        music_title: audioPath ? (musicTitle.trim() || postAudioFile?.name.replace(/\.[^.]+$/, "") || "Untitled song") : null,
+        music_artist: audioPath ? (musicArtist.trim() || null) : null,
+        music_storage_path: audioPath,
         community_id: communityId,
       });
 
@@ -593,6 +631,9 @@ export default function HomePage() {
 
       setPostText("");
       setPostFile(null);
+      setPostAudioFile(null);
+      setMusicTitle("");
+      setMusicArtist("");
       await loadData(userId);
       setMessage("Your post has been published!");
     } catch (error) {
@@ -1427,15 +1468,15 @@ export default function HomePage() {
               <h3 className="mb-4 mt-7 text-xl font-bold">Posts</h3>
               <div className="space-y-4">
                 {posts.filter((post) => post.user_id === publicProfile.id).map((post) => (
-                  <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                  <article key={post.id} onMouseEnter={() => recordPostView(post.id)} onTouchStart={() => recordPostView(post.id)} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
                     {post.content && (
                       <p className="whitespace-pre-wrap text-sm leading-7 text-gray-200">{post.content}</p>
                     )}
-                    {post.image_url && (
-                      <img src={post.image_url} alt="Post" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />
-                    )}
+                    {post.image_url && <img src={post.image_url} alt="Post" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />}
+                    {post.audio_url && <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4"><p className="mb-2 text-sm font-semibold text-white">♫ {post.music_title || "Song"}{post.music_artist ? ` · ${post.music_artist}` : ""}</p><audio controls preload="none" src={post.audio_url} className="w-full" onPlay={() => recordPostView(post.id)} /></div>}
                     <div className="mt-4 flex gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
                       <span>♥ {post.like_count ?? 0} likes</span>
+                      {post.user_id === userId && <span>◉ {post.view_count ?? 0} views</span>}
                       <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
                         ◯ {(post.comments ?? []).length} comments
                       </button>
@@ -1611,12 +1652,9 @@ export default function HomePage() {
                     className="w-full resize-none rounded-xl border border-white/10 bg-[#080d19] p-4 text-sm outline-none focus:border-blue-500"
                   />
 
-                  {postFile && (
-                    <p className="mt-2 text-xs text-blue-300">
-                      Selected image: {postFile.name}
-                    </p>
-                  )}
-
+                  {postFile && <p className="mt-2 text-xs text-blue-300">Selected image: {postFile.name}</p>}
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2"><input value={musicTitle} onChange={e => setMusicTitle(e.target.value.slice(0,120))} maxLength={120} placeholder="Song title (optional)" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm" /><input value={musicArtist} onChange={e => setMusicArtist(e.target.value.slice(0,120))} maxLength={120} placeholder="Artist name (optional)" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm" /></div>
+                  {postAudioFile && <p className="mt-2 text-xs text-blue-300">Selected song: {postAudioFile.name}</p>}
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                     <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5">
                       Add image
@@ -1629,7 +1667,7 @@ export default function HomePage() {
                         className="hidden"
                       />
                     </label>
-
+                    <label className="cursor-pointer rounded-lg border border-blue-500/30 px-4 py-2 text-sm text-blue-300 hover:bg-blue-500/10">Add song<input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav,audio/webm,audio/flac" onChange={e => setPostAudioFile(e.target.files?.[0] ?? null)} className="hidden" /></label>
                     <button
                       onClick={() => createPost()}
                       disabled={saving}
@@ -1705,14 +1743,8 @@ export default function HomePage() {
                       </p>
                     )}
 
-                    {post.image_url && (
-                      <img
-                        src={post.image_url}
-                        alt="Post image"
-                        className="mt-4 max-h-[500px] w-full rounded-xl object-contain"
-                      />
-                    )}
-
+                    {post.image_url && <img src={post.image_url} alt="Post image" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />}
+                    {post.audio_url && <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4"><p className="mb-2 text-sm font-semibold text-white">♫ {post.music_title || "Song"}{post.music_artist ? ` · ${post.music_artist}` : ""}</p><audio controls preload="none" src={post.audio_url} className="w-full" onPlay={() => recordPostView(post.id)} /></div>}
                     <div className="mt-5 flex gap-6 border-t border-white/10 pt-4 text-sm text-gray-400">
                       <button
                         onClick={() => toggleLike(post.id)}
@@ -1909,15 +1941,9 @@ export default function HomePage() {
                         />
                         {postFile && <p className="mt-2 text-xs text-blue-300">Selected image: {postFile.name}</p>}
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                          <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5">
-                            Add image
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(event) => setPostFile(event.target.files?.[0] ?? null)}
-                              className="hidden"
-                            />
-                          </label>
+                          <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5">Add image<input type="file" accept="image/*" onChange={event => setPostFile(event.target.files?.[0] ?? null)} className="hidden" /></label>
+                          <label className="cursor-pointer rounded-lg border border-blue-500/30 px-4 py-2 text-sm text-blue-300">Add song<input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav,audio/webm,audio/flac" onChange={event => setPostAudioFile(event.target.files?.[0] ?? null)} className="hidden" /></label>
+                          {postAudioFile && <span className="text-xs text-blue-300">{postAudioFile.name}</span>}
                           <button
                             onClick={() => createPost(selectedCommunity.id)}
                             disabled={saving}
@@ -1959,7 +1985,7 @@ export default function HomePage() {
                       <h4 className="mb-4 text-xl font-bold">Community posts</h4>
                       <div className="space-y-4">
                         {visiblePosts.map((post) => (
-                          <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                          <article key={post.id} onMouseEnter={() => recordPostView(post.id)} onTouchStart={() => recordPostView(post.id)} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
                             <div className="flex items-center justify-between gap-3">
                               <button
                                 onClick={() => post.author && openPublicProfile(post.author)}
@@ -1974,10 +2000,12 @@ export default function HomePage() {
                             </div>
                             {post.content && <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-gray-200">{post.content}</p>}
                             {post.image_url && <img src={post.image_url} alt="Community post" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />}
+                            {post.audio_url && <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4"><p className="mb-2 text-sm font-semibold text-white">♫ {post.music_title || "Song"}{post.music_artist ? ` · ${post.music_artist}` : ""}</p><audio controls preload="none" src={post.audio_url} className="w-full" onPlay={() => recordPostView(post.id)} /></div>}
                             <div className="mt-4 flex gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
                               <button onClick={() => toggleLike(post.id)} disabled={liking.includes(post.id)} className="hover:text-white">
                                 {liked.includes(post.id) ? "♥ Liked" : "♡ Like"} ({post.like_count ?? 0})
                               </button>
+                              {post.user_id === userId && <span>◉ {post.view_count ?? 0} views</span>}
                               <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
                                 ◯ {(post.comments ?? []).length} comments
                               </button>
