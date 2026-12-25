@@ -40,6 +40,16 @@ type FanRow = {
   creator_id: string;
 };
 
+type Community = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  created_by: string;
+  created_at: string;
+  member_count: number;
+};
+
 const BUCKET = "rapter-media";
 
 // Generate temporary URLs for profile pictures stored in the private bucket.
@@ -103,6 +113,13 @@ export default function HomePage() {
   >({});
   const [fanOfIds, setFanOfIds] = useState<string[]>([]);
   const [fanLoading, setFanLoading] = useState<string[]>([]);
+  const [communities, setCommunities] = useState<Community[]>([]);
+  const [communityMemberIds, setCommunityMemberIds] = useState<string[]>([]);
+  const [selectedCommunity, setSelectedCommunity] = useState<Community | null>(null);
+  const [communityName, setCommunityName] = useState("");
+  const [communityDescription, setCommunityDescription] = useState("");
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [communitiesLoading, setCommunitiesLoading] = useState(false);
 
   function openPublicProfile(person: Profile) {
     setPublicProfile(person);
@@ -289,6 +306,40 @@ export default function HomePage() {
     );
   }, []);
 
+  const loadCommunities = useCallback(async () => {
+    setCommunitiesLoading(true);
+    const [{ data: communityRows, error: communityError }, { data: memberRows, error: memberError }] =
+      await Promise.all([
+        supabase.from("communities").select("*").order("created_at", { ascending: false }),
+        supabase.from("community_members").select("community_id, user_id"),
+      ]);
+
+    if (communityError || memberError) {
+      setMessage("Could not load communities: " + (communityError?.message || memberError?.message));
+      setCommunities([]);
+      setCommunityMemberIds([]);
+      setCommunitiesLoading(false);
+      return;
+    }
+
+    const memberships = memberRows ?? [];
+    const counts = new Map<string, number>();
+    for (const row of memberships) {
+      counts.set(row.community_id, (counts.get(row.community_id) ?? 0) + 1);
+    }
+
+    setCommunityMemberIds(
+      memberships.filter((row) => row.user_id === userId).map((row) => row.community_id)
+    );
+    setCommunities(
+      (communityRows ?? []).map((community) => ({
+        ...community,
+        member_count: counts.get(community.id) ?? 0,
+      })) as Community[]
+    );
+    setCommunitiesLoading(false);
+  }, [userId]);
+
   useEffect(() => {
     async function initialize() {
       const { data, error } = await supabase.auth.getUser();
@@ -301,11 +352,12 @@ export default function HomePage() {
       setUserId(data.user.id);
       setEmail(data.user.email ?? "");
       await loadData(data.user.id);
+      await loadCommunities();
       setLoading(false);
     }
 
     initialize();
-  }, [router, loadData]);
+  }, [router, loadData, loadCommunities]);
 
   async function handleLogout() {
     await supabase.auth.signOut();
@@ -332,7 +384,7 @@ export default function HomePage() {
     return path;
   }
 
-  async function createPost() {
+  async function createPost(communityId: string | null = null) {
     if (!postText.trim() && !postFile) {
       setMessage("Write something or choose an image first.");
       return;
@@ -352,6 +404,7 @@ export default function HomePage() {
         user_id: userId,
         content: postText.trim(),
         image_path: imagePath,
+        community_id: communityId,
       });
 
       if (error) throw error;
@@ -366,6 +419,103 @@ export default function HomePage() {
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function createCommunity() {
+    const name = communityName.trim();
+    const description = communityDescription.trim();
+
+    if (name.length < 3 || name.length > 60) {
+      setMessage("Community names must be between 3 and 60 characters.");
+      return;
+    }
+    if (description.length > 500) {
+      setMessage("Descriptions must be 500 characters or fewer.");
+      return;
+    }
+
+    setCommunityLoading(true);
+    setMessage("");
+    try {
+      const slugBase = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      const { data: created, error: createError } = await supabase
+        .from("communities")
+        .insert({
+          name,
+          slug: `${slugBase || "community"}-${crypto.randomUUID().slice(0, 8)}`,
+          description,
+          created_by: userId,
+        })
+        .select("*")
+        .single();
+
+      if (createError) throw createError;
+
+      const { error: memberError } = await supabase.from("community_members").insert({
+        community_id: created.id,
+        user_id: userId,
+        role: "owner",
+      });
+
+      if (memberError) {
+        await supabase.from("communities").delete().eq("id", created.id).eq("created_by", userId);
+        throw memberError;
+      }
+
+      setCommunityName("");
+      setCommunityDescription("");
+      await loadCommunities();
+      setSelectedCommunity({ ...created, member_count: 1 } as Community);
+      setMessage("Community created. Welcome to your new space!");
+    } catch (error) {
+      setMessage("Could not create community: " + (error instanceof Error ? error.message : "Please try again."));
+    } finally {
+      setCommunityLoading(false);
+    }
+  }
+
+  async function joinCommunity(community: Community) {
+    if (communityMemberIds.includes(community.id)) return;
+    setCommunityLoading(true);
+    setMessage("");
+    try {
+      const { error } = await supabase.from("community_members").insert({
+        community_id: community.id,
+        user_id: userId,
+        role: "member",
+      });
+      if (error) throw error;
+      await loadCommunities();
+      setMessage(`You joined ${community.name}.`);
+    } catch (error) {
+      setMessage("Could not join community: " + (error instanceof Error ? error.message : "Please try again."));
+    } finally {
+      setCommunityLoading(false);
+    }
+  }
+
+  async function leaveCommunity(community: Community) {
+    if (community.created_by === userId) {
+      setMessage("Community owners cannot leave their own community.");
+      return;
+    }
+    setCommunityLoading(true);
+    setMessage("");
+    try {
+      const { error } = await supabase
+        .from("community_members")
+        .delete()
+        .eq("community_id", community.id)
+        .eq("user_id", userId);
+      if (error) throw error;
+      if (selectedCommunity?.id === community.id) setSelectedCommunity(null);
+      await loadCommunities();
+      setMessage(`You left ${community.name}.`);
+    } catch (error) {
+      setMessage("Could not leave community: " + (error instanceof Error ? error.message : "Please try again."));
+    } finally {
+      setCommunityLoading(false);
     }
   }
 
@@ -644,7 +794,9 @@ export default function HomePage() {
   const visiblePosts =
     section === "History"
       ? posts.filter((post) => post.user_id === userId)
-      : posts;
+      : section === "Communities" && selectedCommunity
+        ? posts.filter((post) => post.community_id === selectedCommunity.id)
+        : posts;
 
   return (
     <main className="min-h-screen bg-[#080d19] text-white">
@@ -1163,11 +1315,224 @@ export default function HomePage() {
           )}
 
           {section === "Communities" && (
-            <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
-              <h2 className="text-3xl font-bold">Communities</h2>
-              <p className="mt-3 text-gray-400">
-                Community creation and joining are coming next.
-              </p>
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-3xl font-bold">Communities</h2>
+                  <p className="mt-2 text-sm text-gray-400">
+                    Find your people, share ideas, and build something together.
+                  </p>
+                </div>
+                {selectedCommunity && (
+                  <button
+                    onClick={() => setSelectedCommunity(null)}
+                    className="rounded-xl border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5"
+                  >
+                    ← All communities
+                  </button>
+                )}
+              </div>
+
+              {!selectedCommunity ? (
+                <>
+                  <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                    <h3 className="mb-4 text-lg font-semibold">Create a community</h3>
+                    <input
+                      value={communityName}
+                      onChange={(event) => setCommunityName(event.target.value.slice(0, 60))}
+                      maxLength={60}
+                      placeholder="Community name (3–60 characters)"
+                      className="mb-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500"
+                    />
+                    <textarea
+                      value={communityDescription}
+                      onChange={(event) => setCommunityDescription(event.target.value.slice(0, 500))}
+                      maxLength={500}
+                      rows={3}
+                      placeholder="What is this community about?"
+                      className="w-full resize-y rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500"
+                    />
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-xs text-gray-500">{communityDescription.length}/500</span>
+                      <button
+                        onClick={createCommunity}
+                        disabled={communityLoading || communityName.trim().length < 3}
+                        className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50"
+                      >
+                        {communityLoading ? "Please wait..." : "＋ Create community"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="mb-4 flex items-center justify-between">
+                      <h3 className="text-xl font-bold">Explore communities</h3>
+                      <span className="text-xs text-gray-500">{communities.length} spaces</span>
+                    </div>
+                    {communitiesLoading ? (
+                      <p className="py-8 text-center text-sm text-gray-500">Loading communities...</p>
+                    ) : communities.length === 0 ? (
+                      <p className="rounded-2xl border border-white/10 bg-[#111a2b] p-8 text-center text-gray-400">
+                        No communities yet. Create the first one!
+                      </p>
+                    ) : (
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        {communities.map((community) => {
+                          const isMember = communityMemberIds.includes(community.id);
+                          const isOwner = community.created_by === userId;
+                          return (
+                            <article key={community.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                              <div className="mb-3 flex items-start justify-between gap-3">
+                                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600/15 text-xl text-blue-300">◇</div>
+                                <span className="text-xs text-gray-500">{community.member_count} {community.member_count === 1 ? "member" : "members"}</span>
+                              </div>
+                              <h4 className="text-lg font-bold">{community.name}</h4>
+                              <p className="mt-2 min-h-12 whitespace-pre-wrap text-sm leading-6 text-gray-400">
+                                {community.description || "A community space on RAPTER."}
+                              </p>
+                              <div className="mt-4 flex flex-wrap gap-2">
+                                <button
+                                  onClick={() => setSelectedCommunity(community)}
+                                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
+                                >
+                                  Open
+                                </button>
+                                {isOwner ? (
+                                  <span className="self-center text-xs text-blue-300">Owner</span>
+                                ) : isMember ? (
+                                  <button
+                                    onClick={() => leaveCommunity(community)}
+                                    disabled={communityLoading}
+                                    className="rounded-lg border border-white/15 px-4 py-2 text-sm hover:bg-white/5 disabled:opacity-50"
+                                  >
+                                    Leave
+                                  </button>
+                                ) : (
+                                  <button
+                                    onClick={() => joinCommunity(community)}
+                                    disabled={communityLoading}
+                                    className="rounded-lg border border-blue-500/40 px-4 py-2 text-sm text-blue-300 hover:bg-blue-500/10 disabled:opacity-50"
+                                  >
+                                    Join
+                                  </button>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-widest text-blue-300">RAPTER community</p>
+                        <h3 className="mt-2 text-2xl font-bold">{selectedCommunity.name}</h3>
+                        <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-400">
+                          {selectedCommunity.description || "A community space on RAPTER."}
+                        </p>
+                        <p className="mt-3 text-xs text-gray-500">
+                          {communities.find((item) => item.id === selectedCommunity.id)?.member_count ?? selectedCommunity.member_count} members
+                        </p>
+                      </div>
+                      {selectedCommunity.created_by === userId ? (
+                        <span className="rounded-lg bg-blue-600/15 px-3 py-2 text-xs text-blue-300">Community owner</span>
+                      ) : communityMemberIds.includes(selectedCommunity.id) ? (
+                        <button
+                          onClick={() => leaveCommunity(selectedCommunity)}
+                          disabled={communityLoading}
+                          className="rounded-lg border border-white/15 px-3 py-2 text-sm hover:bg-white/5 disabled:opacity-50"
+                        >
+                          Leave community
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => joinCommunity(selectedCommunity)}
+                          disabled={communityLoading}
+                          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"
+                        >
+                          Join community
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {communityMemberIds.includes(selectedCommunity.id) || selectedCommunity.created_by === userId ? (
+                    <>
+                      <div className="my-5 rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                        <h4 className="mb-3 font-semibold">Share with this community</h4>
+                        <textarea
+                          value={postText}
+                          onChange={(event) => setPostText(event.target.value)}
+                          rows={3}
+                          placeholder="Share something with the community..."
+                          className="w-full resize-y rounded-xl border border-white/10 bg-[#080d19] p-4 text-sm outline-none focus:border-blue-500"
+                        />
+                        {postFile && <p className="mt-2 text-xs text-blue-300">Selected image: {postFile.name}</p>}
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                          <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5">
+                            Add image
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(event) => setPostFile(event.target.files?.[0] ?? null)}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            onClick={() => createPost(selectedCommunity.id)}
+                            disabled={saving}
+                            className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50"
+                          >
+                            {saving ? "Publishing..." : "Publish to community"}
+                          </button>
+                        </div>
+                      </div>
+                      <h4 className="mb-4 text-xl font-bold">Community posts</h4>
+                      <div className="space-y-4">
+                        {visiblePosts.map((post) => (
+                          <article key={post.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                            <div className="flex items-center justify-between gap-3">
+                              <button
+                                onClick={() => post.author && openPublicProfile(post.author)}
+                                className="text-left text-sm font-semibold hover:text-blue-300"
+                              >
+                                {post.author?.display_name || post.author?.username || "RAPTER user"}
+                              </button>
+                              <span className="text-xs text-gray-500">{formatDate(post.created_at)}</span>
+                              {post.user_id === userId && (
+                                <button onClick={() => deletePost(post.id)} className="text-xs text-red-400 hover:text-red-300">Delete</button>
+                              )}
+                            </div>
+                            {post.content && <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-gray-200">{post.content}</p>}
+                            {post.image_url && <img src={post.image_url} alt="Community post" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />}
+                            <div className="mt-4 flex gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
+                              <button onClick={() => toggleLike(post.id)} disabled={liking.includes(post.id)} className="hover:text-white">
+                                {liked.includes(post.id) ? "♥ Liked" : "♡ Like"} ({post.like_count ?? 0})
+                              </button>
+                              <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
+                                ◯ {(post.comments ?? []).length} comments
+                              </button>
+                            </div>
+                          </article>
+                        ))}
+                        {visiblePosts.length === 0 && (
+                          <p className="rounded-2xl border border-white/10 bg-[#111a2b] p-8 text-center text-gray-400">
+                            No posts here yet. Start the conversation!
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-5 rounded-2xl border border-white/10 bg-[#111a2b] p-6 text-center text-sm text-gray-400">
+                      Join this community to view its posts and take part in the conversation.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -1187,15 +1552,29 @@ export default function HomePage() {
           <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
             <h3 className="font-bold">Your Communities</h3>
             <p className="mt-3 text-sm text-gray-400">
-              Find people who share your interests.
+              {communityMemberIds.length} communities joined.
             </p>
-            {["Technology", "Creative Minds", "Gaming", "Science"].map(
-              (name) => (
-                <div key={name} className="mt-4 text-sm text-gray-300">
-                  ◈ {name}
-                </div>
-              )
-            )}
+            {communities.filter((community) => communityMemberIds.includes(community.id)).slice(0, 5).map((community) => (
+              <button
+                key={community.id}
+                onClick={() => {
+                  setSelectedCommunity(community);
+                  setSection("Communities");
+                }}
+                className="mt-3 block w-full truncate text-left text-sm text-gray-300 hover:text-blue-300"
+              >
+                ◈ {community.name}
+              </button>
+            ))}
+            <button
+              onClick={() => {
+                setSelectedCommunity(null);
+                setSection("Communities");
+              }}
+              className="mt-4 text-sm text-blue-400 hover:text-blue-300"
+            >
+              Explore communities →
+            </button>
           </div>
 
           <div className="rounded-2xl border border-blue-500/20 bg-blue-500/5 p-5">
