@@ -28,6 +28,7 @@ type Post = {
   user_id: string;
   content: string | null;
   image_path: string | null;
+  community_id?: string | null;
   created_at: string;
   author?: Profile;
   image_url?: string;
@@ -667,15 +668,14 @@ export default function HomePage() {
 
     try {
       const column = kind === "fans" ? "creator_id" : "fan_id";
-      const idColumn = kind === "fans" ? "fan_id" : "creator_id";
       const { data: relationships, error: relationshipError } = await supabase
         .from("fans")
-        .select(idColumn)
+        .select("fan_id, creator_id")
         .eq(column, personId);
 
       if (relationshipError) throw relationshipError;
 
-      const ids = [...new Set((relationships ?? []).map((row) => row[idColumn]))];
+      const ids = [...new Set((relationships ?? []).map((row) => kind === "fans" ? row.fan_id : row.creator_id))];
       if (ids.length === 0) {
         setFanList([]);
         return;
@@ -1240,7 +1240,7 @@ export default function HomePage() {
                     </label>
 
                     <button
-                      onClick={createPost}
+                      onClick={() => createPost()}
                       disabled={saving}
                       className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50"
                     >
