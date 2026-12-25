@@ -99,6 +99,7 @@ export default function HomePage() {
 
   const [searchText, setSearchText] = useState("");
   const [searchResults, setSearchResults] = useState<Profile[]>([]);
+  const [communitySearchResults, setCommunitySearchResults] = useState<Community[]>([]);
   const [searching, setSearching] = useState(false);
 
   const [liked, setLiked] = useState<string[]>([]);
@@ -624,20 +625,35 @@ export default function HomePage() {
 
     const safeTerm = term.replace(/[,%()]/g, " ").trim();
 
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("id, display_name, username, bio, avatar_path")
-      .or(
-        `display_name.ilike.%${safeTerm}%,username.ilike.%${safeTerm}%`
-      )
-      .limit(20);
+    const pattern = `%${safeTerm}%`;
+    const [{ data: people, error: peopleError }, { data: spaces, error: spacesError }] =
+      await Promise.all([
+        supabase
+          .from("profiles")
+          .select("id, display_name, username, bio, avatar_path")
+          .or(`display_name.ilike.${pattern},username.ilike.${pattern}`)
+          .limit(100),
+        supabase
+          .from("communities")
+          .select("id, name, slug, description, created_by, created_at")
+          .or(`name.ilike.${pattern},slug.ilike.${pattern}`)
+          .order("created_at", { ascending: false })
+          .limit(100),
+      ]);
 
-    if (error) {
-      setMessage("Search failed: " + error.message);
+    if (peopleError || spacesError) {
+      setMessage("Search failed: " + (peopleError?.message || spacesError?.message));
       setSearchResults([]);
+      setCommunitySearchResults([]);
     } else {
-      const peopleWithAvatars = await addAvatarUrls((data ?? []) as Profile[]);
+      const peopleWithAvatars = await addAvatarUrls((people ?? []) as Profile[]);
       setSearchResults(peopleWithAvatars);
+      setCommunitySearchResults(
+        (spaces ?? []).map((space) => ({
+          ...(space as Omit<Community, "member_count">),
+          member_count: communities.find((item) => item.id === space.id)?.member_count ?? 0,
+        }))
+      );
     }
 
     setSearching(false);
@@ -1219,52 +1235,73 @@ export default function HomePage() {
                 </button>
               </div>
 
-              <div className="mt-5 space-y-3">
-                {searchResults.map((person) => (
-                  <div
-                    key={person.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openPublicProfile(person)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") openPublicProfile(person);
-                    }}
-                    className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-[#111a2b] p-4 hover:border-blue-500/50"
-                  >
-                    {person.avatar_url ? (
-                      <img
-                        src={person.avatar_url}
-                        alt={person.display_name || "User profile"}
-                        className="h-11 w-11 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-400">
-                        {(person.display_name || person.username || "?")
-                          .charAt(0)
-                          .toUpperCase()}
-                      </div>
-                    )}
-                    <div>
-                      <p className="font-semibold">
-                        {person.display_name || "RAPTER user"}
-                      </p>
-                      <p className="text-sm text-gray-400">
-                        {person.username ? `@${person.username}` : "No username yet"}
-                      </p>
-                      {person.bio && (
-                        <p className="mt-1 text-sm text-gray-400">
-                          {person.bio}
-                        </p>
-                      )}
-                    </div>
+              <div className="mt-7 space-y-8">
+                <section>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-lg font-bold">People</h3>
+                    <span className="text-xs text-gray-500">{searchResults.length} found</span>
                   </div>
-                ))}
+                  <div className="space-y-3">
+                    {searchResults.map((person) => (
+                      <div
+                        key={person.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openPublicProfile(person)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") openPublicProfile(person);
+                        }}
+                        className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-[#111a2b] p-4 hover:border-blue-500/50"
+                      >
+                        {person.avatar_url ? (
+                          <img src={person.avatar_url} alt={person.display_name || "User profile"} className="h-11 w-11 rounded-full object-cover" />
+                        ) : (
+                          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-400">
+                            {(person.display_name || person.username || "?").charAt(0).toUpperCase()}
+                          </div>
+                        )}
+                        <div>
+                          <p className="font-semibold">{person.display_name || "RAPTER user"}</p>
+                          <p className="text-sm text-gray-400">{person.username ? `@${person.username}` : "No username yet"}</p>
+                          {person.bio && <p className="mt-1 text-sm text-gray-400">{person.bio}</p>}
+                        </div>
+                      </div>
+                    ))}
+                    {searchResults.length === 0 && searchText.trim() !== "" && !searching && (
+                      <p className="rounded-xl border border-white/10 bg-[#111a2b] p-4 text-sm text-gray-500">No matching people.</p>
+                    )}
+                  </div>
+                </section>
 
-                {searchResults.length === 0 && searchText.trim() !== "" && !searching && (
-                  <p className="py-8 text-center text-sm text-gray-500">
-                    No matching users found. Try another name.
-                  </p>
-                )}
+                <section>
+                  <div className="mb-3 flex items-center justify-between">
+                    <h3 className="text-lg font-bold">Communities</h3>
+                    <span className="text-xs text-gray-500">{communitySearchResults.length} found</span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {communitySearchResults.map((community) => (
+                      <article key={community.id} className="rounded-xl border border-white/10 bg-[#111a2b] p-4">
+                        <div className="flex items-start gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-600/15 text-lg text-blue-300">◇</div>
+                          <div className="min-w-0">
+                            <h4 className="font-semibold">{community.name}</h4>
+                            <p className="text-xs text-gray-500">/{community.slug} · {community.member_count} members</p>
+                          </div>
+                        </div>
+                        <p className="mt-3 line-clamp-2 text-sm text-gray-400">{community.description || "A community space on RAPTER."}</p>
+                        <button
+                          onClick={() => { setSelectedCommunity(community); setSection("Communities"); }}
+                          className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
+                        >
+                          Open community
+                        </button>
+                      </article>
+                    ))}
+                    {communitySearchResults.length === 0 && searchText.trim() !== "" && !searching && (
+                      <p className="rounded-xl border border-white/10 bg-[#111a2b] p-4 text-sm text-gray-500">No matching communities.</p>
+                    )}
+                  </div>
+                </section>
               </div>
             </div>
           )}
