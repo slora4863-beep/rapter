@@ -15,6 +15,7 @@ type Profile = {
   profile_theme?: string | null;
   website_url?: string | null;
   featured_post_id?: string | null;
+  is_private?: boolean;
   avatar_url?: string;
   cover_url?: string;
 };
@@ -49,6 +50,7 @@ type Post = {
 type Conversation = { id:string; user_one:string; user_two:string; created_at:string; last_message_at:string; otherProfile?:Profile };
 type DirectMessage = { id:string; conversation_id:string; sender_id:string; message_type:"text"|"post"; content:string|null; shared_post_id:string|null; created_at:string; read_at:string|null };
 type ActivityNotification = { id:string; recipient_id:string; actor_id:string; type:string; post_id:string|null; read_at:string|null; created_at:string; actor?:Profile };
+type FanRequest = { id: string; requester_id: string; creator_id: string; created_at: string; requester?: Profile };
 type FanRow = {
   fan_id: string;
   creator_id: string;
@@ -106,6 +108,9 @@ export default function HomePage() {
   const [profileTheme, setProfileTheme] = useState("midnight");
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [featuredPostId, setFeaturedPostId] = useState("");
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [incomingFanRequests, setIncomingFanRequests] = useState<FanRequest[]>([]);
+  const [outgoingFanRequestIds, setOutgoingFanRequestIds] = useState<string[]>([]);
   const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
 
   const [displayName, setDisplayName] = useState("");
@@ -182,6 +187,7 @@ export default function HomePage() {
       setProfileTheme(currentProfile.profile_theme || "midnight");
       setWebsiteUrl(currentProfile.website_url ?? "");
       setFeaturedPostId(currentProfile.featured_post_id ?? "");
+      setIsPrivate(Boolean(currentProfile.is_private));
     }
 
     const { data: postData, error: postError } = await supabase
@@ -236,7 +242,7 @@ export default function HomePage() {
     if (authorIds.length > 0) {
       const { data: authorData } = await supabase
         .from("profiles")
-        .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
+        .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id, is_private")
         .in("id", authorIds);
 
       profiles = await addAvatarUrls((authorData ?? []) as Profile[]);
@@ -285,10 +291,9 @@ export default function HomePage() {
     }
 
     const likeRows = likeData ?? [];
-    const { data: viewRows, error: viewError } = await supabase.from("post_views").select("post_id").in("post_id", postIds);
+    const { data: viewRows, error: viewError } = await supabase.rpc("get_post_view_counts", { p_post_ids: postIds });
     if (viewError) console.error("Could not load post views:", viewError.message);
-    const viewCounts = new Map<string, number>();
-    for (const view of viewRows ?? []) viewCounts.set(view.post_id, (viewCounts.get(view.post_id) ?? 0) + 1);
+    const viewCounts = new Map<string, number>((viewRows ?? []).map((row: { post_id: string; view_count: number }) => [row.post_id, Number(row.view_count)]));
     const counts = new Map<string, number>();
 
     for (const like of likeRows) {
@@ -323,7 +328,7 @@ export default function HomePage() {
       if (commentAuthorIds.length > 0) {
         const { data: commentAuthorData } = await supabase
           .from("profiles")
-          .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
+          .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id, is_private")
           .in("id", commentAuthorIds);
 
         commentProfiles = await addAvatarUrls(
@@ -443,7 +448,7 @@ export default function HomePage() {
     const rows=(data??[]) as Conversation[];
     const ids=[...new Set(rows.map(r=>r.user_one===uid?r.user_two:r.user_one))];
     let people:Profile[]=[];
-    if(ids.length){const p=await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id").in("id",ids);if(p.error)setMessage("Could not load message contacts: "+p.error.message);else people=await addAvatarUrls((p.data??[]) as Profile[]);}
+    if(ids.length){const p=await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id, is_private").in("id",ids);if(p.error)setMessage("Could not load message contacts: "+p.error.message);else people=await addAvatarUrls((p.data??[]) as Profile[]);}
     setConversations(rows.map(r=>({...r,otherProfile:people.find(p=>p.id===(r.user_one===uid?r.user_two:r.user_one))})));
     setMessagesLoading(false);
   }
@@ -501,7 +506,7 @@ export default function HomePage() {
     if (actorIds.length) {
       const result = await supabase
         .from("profiles")
-        .select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id")
+        .select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id, is_private")
         .in("id", actorIds);
       if (!result.error) actors = await addAvatarUrls((result.data ?? []) as Profile[]);
     }
@@ -600,8 +605,9 @@ export default function HomePage() {
     setViewedPostIds(old => old.includes(postId) ? old : [...old, postId]);
     const { error } = await supabase.from("post_views").upsert({ post_id: postId, viewer_id: userId }, { onConflict: "post_id,viewer_id", ignoreDuplicates: true });
     if (error) { console.error("Could not record post view:", error.message); return; }
-    const { count } = await supabase.from("post_views").select("id", { count: "exact", head: true }).eq("post_id", postId);
-    setPosts(old => old.map(post => post.id === postId ? { ...post, view_count: count ?? post.view_count ?? 0 } : post));
+    const { data: countRows } = await supabase.rpc("get_post_view_counts", { p_post_ids: [postId] });
+    const count = (countRows ?? []).find((row: { post_id: string; view_count: number }) => row.post_id === postId)?.view_count;
+    setPosts(old => old.map(post => post.id === postId ? { ...post, view_count: Number(count ?? post.view_count ?? 0) } : post));
   }
 
   async function createPost(communityId: string | null = null) {
@@ -763,7 +769,7 @@ export default function HomePage() {
     const authorIds = [...new Set([...rows.map(row => row.author_id), ...replies.map(row => row.author_id)])];
     let authors: Profile[] = [];
     if (authorIds.length) {
-      const people = await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id").in("id", authorIds);
+      const people = await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id, is_private").in("id", authorIds);
       if (!people.error) authors = await addAvatarUrls((people.data ?? []) as Profile[]);
     }
     setCommunityDiscussions(rows.map(row => ({
@@ -873,6 +879,7 @@ export default function HomePage() {
           profile_theme: profileTheme,
           website_url: cleanWebsite || null,
           featured_post_id: featuredPostId || null,
+          is_private: isPrivate,
         })
         .eq("id", userId);
 
@@ -912,7 +919,7 @@ export default function HomePage() {
       await Promise.all([
         supabase
           .from("profiles")
-          .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
+          .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id, is_private")
           .or(`display_name.ilike.${pattern},username.ilike.${pattern}`)
           .limit(100),
         supabase
@@ -1032,7 +1039,7 @@ export default function HomePage() {
 
       const { data: people, error: peopleError } = await supabase
         .from("profiles")
-        .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
+        .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id, is_private")
         .in("id", ids);
 
       if (peopleError) throw peopleError;
@@ -1543,7 +1550,7 @@ export default function HomePage() {
                     {post.audio_url && <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4"><p className="mb-2 text-sm font-semibold text-white">♫ {post.music_title || "Song"}{post.music_artist ? ` · ${post.music_artist}` : ""}</p><audio controls preload="none" src={post.audio_url} className="w-full" onPlay={() => recordPostView(post.id)} /></div>}
                     <div className="mt-4 flex items-center gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
                       {publicProfile.id === userId && <button type="button" onClick={() => pinPost(post.id)} title={featuredPostId === post.id ? "Unpin from profile" : "Pin to profile"} aria-label={featuredPostId === post.id ? "Unpin post" : "Pin post"} className={`rounded-lg p-2 ${featuredPostId === post.id ? "bg-blue-500/20 text-blue-300" : "text-gray-400 hover:bg-white/10 hover:text-white"}`}>📌</button>}
-                      <button type="button" onClick={() => setSelectedPostId(post.id)} title="Open large view" aria-label="Open post in large view" className="rounded-lg p-2 text-gray-400 hover:bg-white/10 hover:text-white">⤢</button>
+                      <button type="button" onClick={() => { recordPostView(post.id); setSelectedPostId(post.id); }} title="Open large view" aria-label="Open post in large view" className="rounded-lg p-2 text-gray-400 hover:bg-white/10 hover:text-white">⤢</button>
                       <span>♥ {post.like_count ?? 0} likes</span>
                       {post.user_id === userId && <span>◉ {post.view_count ?? 0} views</span>}
                       <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
