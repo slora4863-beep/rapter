@@ -1206,9 +1206,15 @@ export default function HomePage() {
       setCommentDrafts((current) => ({ ...current, [postId]: "" }));
       await loadData(userId);
     } catch (error) {
-      const details =
-        error instanceof Error ? error.message : "Please try again.";
-      setMessage("Could not add comment: " + details);
+      console.error("Could not add comment:", error);
+      const info = error as { message?: string; details?: string; hint?: string; code?: string };
+      const details = [
+        info?.message,
+        info?.details,
+        info?.hint,
+        info?.code ? `Code: ${info.code}` : null,
+      ].filter(Boolean).join(" — ");
+      setMessage("Could not add comment: " + (details || "Unknown error. Check the browser console."));
     } finally {
       setCommenting((current) => current.filter((id) => id !== postId));
     }
