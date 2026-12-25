@@ -106,6 +106,7 @@ export default function HomePage() {
   const [profileTheme, setProfileTheme] = useState("midnight");
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [featuredPostId, setFeaturedPostId] = useState("");
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
 
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
@@ -832,6 +833,17 @@ export default function HomePage() {
     }
   }, [selectedCommunity?.id, communityMemberIds, userId]);
 
+  async function pinPost(postId: string) {
+    if (!userId) return;
+    const nextId = featuredPostId === postId ? null : postId;
+    const { error } = await supabase.from("profiles").update({ featured_post_id: nextId }).eq("id", userId);
+    if (error) { setMessage("Could not update pinned post: " + error.message); return; }
+    setFeaturedPostId(nextId ?? "");
+    setProfile(current => current ? { ...current, featured_post_id: nextId } : current);
+    setPublicProfile(current => current?.id === userId ? { ...current, featured_post_id: nextId } : current);
+    setMessage(nextId ? "Post pinned to your profile." : "Post unpinned.");
+  }
+
   async function saveProfile() {
     setSaving(true);
     setMessage("");
@@ -1474,7 +1486,9 @@ export default function HomePage() {
                     )}
                     {post.image_url && <img src={post.image_url} alt="Post" className="mt-4 max-h-[500px] w-full rounded-xl object-contain" />}
                     {post.audio_url && <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4"><p className="mb-2 text-sm font-semibold text-white">♫ {post.music_title || "Song"}{post.music_artist ? ` · ${post.music_artist}` : ""}</p><audio controls preload="none" src={post.audio_url} className="w-full" onPlay={() => recordPostView(post.id)} /></div>}
-                    <div className="mt-4 flex gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
+                    <div className="mt-4 flex items-center gap-5 border-t border-white/10 pt-3 text-sm text-gray-400">
+                      {publicProfile.id === userId && <button type="button" onClick={() => pinPost(post.id)} title={featuredPostId === post.id ? "Unpin from profile" : "Pin to profile"} aria-label={featuredPostId === post.id ? "Unpin post" : "Pin post"} className={`rounded-lg p-2 ${featuredPostId === post.id ? "bg-blue-500/20 text-blue-300" : "text-gray-400 hover:bg-white/10 hover:text-white"}`}>📌</button>}
+                      <button type="button" onClick={() => setSelectedPostId(post.id)} title="Open large view" aria-label="Open post in large view" className="rounded-lg p-2 text-gray-400 hover:bg-white/10 hover:text-white">⤢</button>
                       <span>♥ {post.like_count ?? 0} likes</span>
                       {post.user_id === userId && <span>◉ {post.view_count ?? 0} views</span>}
                       <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
@@ -1730,12 +1744,16 @@ export default function HomePage() {
                       </div>
 
                       {post.user_id === userId && (
-                        <button
-                          onClick={() => deletePost(post.id)}
-                          className="ml-auto text-sm text-red-400 hover:text-red-300"
-                        >
-                          Delete
-                        </button>
+                        <div className="ml-auto flex items-center gap-2">
+                          <button type="button" onClick={() => pinPost(post.id)} title={featuredPostId === post.id ? "Unpin from profile" : "Pin to profile"} aria-label={featuredPostId === post.id ? "Unpin post" : "Pin post"} className={`rounded-lg p-2 transition ${featuredPostId === post.id ? "bg-blue-500/20 text-blue-300" : "text-gray-400 hover:bg-white/10 hover:text-white"}`}>
+                            <span aria-hidden="true">📌</span>
+                          </button>
+                          <button type="button" onClick={() => setSelectedPostId(post.id)} title="Open large view" aria-label="Open post in large view" className="rounded-lg p-2 text-gray-400 transition hover:bg-white/10 hover:text-white">⤢</button>
+                          <button onClick={() => deletePost(post.id)} className="text-sm text-red-400 hover:text-red-300">Delete</button>
+                        </div>
+                      )}
+                      {post.user_id !== userId && (
+                        <button type="button" onClick={() => setSelectedPostId(post.id)} title="Open large view" aria-label="Open post in large view" className="ml-auto rounded-lg p-2 text-gray-400 transition hover:bg-white/10 hover:text-white">⤢</button>
                       )}
                     </div>
 
@@ -2082,6 +2100,30 @@ export default function HomePage() {
         </aside>
       </div>
 
+      {selectedPostId && (() => {
+        const expandedPost = posts.find(post => post.id === selectedPostId);
+        if (!expandedPost) return null;
+        return (
+          <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedPostId(null); }}>
+            <section role="dialog" aria-modal="true" aria-label="Expanded post" className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b] shadow-2xl">
+              <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+                <div className="min-w-0"><p className="truncate font-semibold text-white">{expandedPost.author?.display_name || "RAPTER user"}</p><p className="text-xs text-gray-500">{formatDate(expandedPost.created_at)}</p></div>
+                <button type="button" onClick={() => setSelectedPostId(null)} aria-label="Close expanded post" className="rounded-lg px-3 py-1 text-2xl text-gray-400 hover:bg-white/10 hover:text-white">×</button>
+              </header>
+              <div className="overflow-y-auto p-5">
+                {expandedPost.content && <p className="whitespace-pre-wrap text-base leading-7 text-gray-200">{expandedPost.content}</p>}
+                {expandedPost.image_url && <img src={expandedPost.image_url} alt="Expanded post" className="mt-4 max-h-[65vh] w-full rounded-xl object-contain" />}
+                {expandedPost.audio_url && <div className="mt-4 rounded-xl border border-blue-500/20 bg-blue-500/5 p-4"><p className="mb-2 font-semibold text-white">♫ {expandedPost.music_title || "Song"}{expandedPost.music_artist ? ` · ${expandedPost.music_artist}` : ""}</p><audio controls preload="none" src={expandedPost.audio_url} className="w-full" onPlay={() => recordPostView(expandedPost.id)} /></div>}
+                <div className="mt-5 flex flex-wrap items-center gap-5 border-t border-white/10 pt-4 text-sm text-gray-400">
+                  <span>♥ {expandedPost.like_count ?? 0} likes</span><span>◯ {(expandedPost.comments ?? []).length} comments</span>
+                  {expandedPost.user_id === userId && <><span>◉ {expandedPost.view_count ?? 0} views</span><button type="button" onClick={() => pinPost(expandedPost.id)} className="rounded-lg px-3 py-2 text-blue-300 hover:bg-blue-500/10">{featuredPostId === expandedPost.id ? "📌 Unpin post" : "📌 Pin to profile"}</button></>}
+                  <button type="button" onClick={() => { setSelectedPostId(null); setOpenCommentsPostId(expandedPost.id); }} className="ml-auto rounded-lg px-3 py-2 hover:bg-white/10 hover:text-white">View comments</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
       {openCommentsPostId && (() => {
         const activePost = posts.find((post) => post.id === openCommentsPostId);
         if (!activePost) return null;
