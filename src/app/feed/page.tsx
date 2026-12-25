@@ -479,14 +479,34 @@ export default function HomePage() {
 
   async function loadConversations(uid:string) {
     setMessagesLoading(true);
-    const {data,error}=await supabase.from("conversations").select("id,user_one,user_two,created_at,last_message_at").order("last_message_at",{ascending:false});
-    if(error){setMessage("Could not load messages: "+error.message);setConversations([]);setMessagesLoading(false);return;}
-    const rows=(data??[]) as Conversation[];
-    const ids=[...new Set(rows.map(r=>r.user_one===uid?r.user_two:r.user_one))];
-    let people:Profile[]=[];
-    if(ids.length){const p=await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id, is_private").in("id",ids);if(p.error)setMessage("Could not load message contacts: "+p.error.message);else people=await addAvatarUrls((p.data??[]) as Profile[]);}
-    setConversations(rows.map(r=>({...r,otherProfile:people.find(p=>p.id===(r.user_one===uid?r.user_two:r.user_one))})));
-    setMessagesLoading(false);
+    try {
+      let { data: sessionData } = await supabase.auth.getSession();
+      let activeSession = sessionData.session;
+      if (!activeSession || activeSession.user.id !== uid) {
+        const refreshed = await supabase.auth.refreshSession();
+        activeSession = refreshed.data.session;
+      }
+      if (!activeSession || activeSession.user.id !== uid) throw new Error("Your login session expired. Please sign in again.");
+
+      const {data,error}=await supabase.from("conversations").select("id,user_one,user_two,created_at,last_message_at").order("last_message_at",{ascending:false});
+      if(error) throw error;
+      const rows=(data??[]) as Conversation[];
+      const ids=[...new Set(rows.map(r=>r.user_one===uid?r.user_two:r.user_one))];
+      let people:Profile[]=[];
+      if(ids.length){
+        const p=await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id, is_private").in("id",ids);
+        if(p.error) throw p.error;
+        people=await addAvatarUrls((p.data??[]) as Profile[]);
+      }
+      setConversations(rows.map(r=>({...r,otherProfile:people.find(p=>p.id===(r.user_one===uid?r.user_two:r.user_one))})));
+    } catch(error) {
+      const info = error as { message?: string; details?: string; hint?: string; code?: string };
+      const reason = [info?.message, info?.details, info?.hint, info?.code ? "Code: "+info.code : null].filter(Boolean).join(" — ");
+      setMessage("Could not load messages: "+(reason || "Please try again."));
+      setConversations([]);
+    } finally {
+      setMessagesLoading(false);
+    }
   }
 
   async function openConversation(conversation:Conversation) {
@@ -514,43 +534,85 @@ export default function HomePage() {
   }
 
   async function sendDirectMessage() {
-    const content=dmDraft.trim();if(!content||!activeConversationId||sendingMessage)return;
-    setSendingMessage(true);setMessage("");
-    const {data,error}=await supabase.from("messages").insert({conversation_id:activeConversationId,sender_id:userId,message_type:"text",content}).select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").single();
-    if(error)setMessage("Message could not be sent: "+error.message);
-    else{setConversationMessages(old=>[...old,data as DirectMessage]);setDmDraft("");await loadConversations(userId);await refreshUnreadMessages(userId);}
-    setSendingMessage(false);
+    const content=dmDraft.trim();
+    if(!content||!activeConversationId||sendingMessage)return;
+    setSendingMessage(true);
+    setMessage("");
+    try {
+      let { data: sessionData } = await supabase.auth.getSession();
+      let activeSession = sessionData.session;
+      if (!activeSession || activeSession.user.id !== userId) {
+        const refreshed = await supabase.auth.refreshSession();
+        activeSession = refreshed.data.session;
+      }
+      if (!activeSession || activeSession.user.id !== userId) {
+        router.replace("/login");
+        throw new Error("Your login session expired. Please sign in again.");
+      }
+
+      const {data,error}=await supabase.from("messages")
+        .insert({conversation_id:activeConversationId,sender_id:activeSession.user.id,message_type:"text",content})
+        .select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").single();
+      if(error) throw error;
+      setConversationMessages(old=>[...old,data as DirectMessage]);
+      setDmDraft("");
+      await loadConversations(activeSession.user.id);
+      await refreshUnreadMessages(activeSession.user.id);
+    } catch(error) {
+      const info = error as { message?: string; details?: string; hint?: string; code?: string };
+      const reason = [info?.message, info?.details, info?.hint, info?.code ? "Code: "+info.code : null].filter(Boolean).join(" — ");
+      const text = reason || "Please try again.";
+      setMessage(text.includes("are_mutual_fans") || text.toLowerCase().includes("row-level security")
+        ? "Message could not be sent. Check that both accounts are Fans of each other. "+text
+        : "Message could not be sent: "+text);
+    } finally {
+      setSendingMessage(false);
+    }
   }
 
   async function loadActivity(uid: string) {
     setActivityLoading(true);
-    const { data, error } = await supabase
-      .from("notifications")
-      .select("id,recipient_id,actor_id,type,post_id,read_at,created_at")
-      .eq("recipient_id", uid)
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (error) {
-      setMessage("Could not load activity: " + error.message);
-      setActivityItems([]);
+    try {
+      let { data: sessionData } = await supabase.auth.getSession();
+      let activeSession = sessionData.session;
+      if (!activeSession || activeSession.user.id !== uid) {
+        const refreshed = await supabase.auth.refreshSession();
+        activeSession = refreshed.data.session;
+      }
+      if (!activeSession || activeSession.user.id !== uid) {
+        throw new Error("Your login session expired. Please sign in again.");
+      }
+
+      const { data, error } = await supabase
+        .from("notifications")
+        .select("id,recipient_id,actor_id,type,post_id,read_at,created_at")
+        .eq("recipient_id", activeSession.user.id)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) throw error;
+
+      const rows = (data ?? []) as ActivityNotification[];
+      const actorIds = [...new Set(rows.map((item) => item.actor_id))];
+      let actors: Profile[] = [];
+      if (actorIds.length) {
+        const result = await supabase
+          .from("profiles")
+          .select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id, is_private")
+          .in("id", actorIds);
+        if (result.error) throw result.error;
+        actors = await addAvatarUrls((result.data ?? []) as Profile[]);
+      }
+      setActivityItems(rows.map((item) => ({
+        ...item,
+        actor: actors.find((person) => person.id === item.actor_id),
+      })));
+    } catch (error) {
+      const info = error as { message?: string; details?: string; hint?: string; code?: string };
+      const reason = [info?.message, info?.details, info?.hint, info?.code ? "Code: " + info.code : null].filter(Boolean).join(" — ");
+      setMessage("Could not refresh activity: " + (reason || "Please try again."));
+    } finally {
       setActivityLoading(false);
-      return;
     }
-    const rows = (data ?? []) as ActivityNotification[];
-    const actorIds = [...new Set(rows.map((item) => item.actor_id))];
-    let actors: Profile[] = [];
-    if (actorIds.length) {
-      const result = await supabase
-        .from("profiles")
-        .select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id, is_private")
-        .in("id", actorIds);
-      if (!result.error) actors = await addAvatarUrls((result.data ?? []) as Profile[]);
-    }
-    setActivityItems(rows.map((item) => ({
-      ...item,
-      actor: actors.find((person) => person.id === item.actor_id),
-    })));
-    setActivityLoading(false);
   }
 
   async function refreshUnreadMessages(uid: string) {
