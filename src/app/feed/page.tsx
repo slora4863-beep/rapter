@@ -420,6 +420,27 @@ export default function HomePage() {
       .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: "recipient_id=eq." + userId }, () => {
         loadActivity(userId);
       })
+      .on("postgres_changes", { event: "*", schema: "public", table: "post_likes" }, async (payload) => {
+        const changedLike = (payload.eventType === "DELETE" ? payload.old : payload.new) as { post_id?: string; user_id?: string };
+        if (!changedLike.post_id) return;
+        const { data: currentLikes, error } = await supabase
+          .from("post_likes")
+          .select("post_id, user_id")
+          .eq("post_id", changedLike.post_id);
+        if (error) {
+          console.error("Could not refresh post likes:", error.message);
+          return;
+        }
+        const rows = currentLikes ?? [];
+        setPosts((current) => current.map((post) =>
+          post.id === changedLike.post_id ? { ...post, like_count: rows.length } : post
+        ));
+        if (rows.some((like) => like.user_id === userId)) {
+          setLiked((current) => current.includes(changedLike.post_id!) ? current : [...current, changedLike.post_id!]);
+        } else {
+          setLiked((current) => current.filter((id) => id !== changedLike.post_id));
+        }
+      })
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
         const incoming = payload.new as DirectMessage;
         if (incoming.sender_id === userId) return;
