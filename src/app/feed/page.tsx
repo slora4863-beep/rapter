@@ -666,8 +666,17 @@ export default function HomePage() {
       await loadData(userId);
       setMessage("Your post has been published!");
     } catch (error) {
+      console.error("Could not publish post:", error);
+      const info = error as { message?: string; details?: string; hint?: string; code?: string };
+      const reason = [
+        info?.message,
+        info?.details,
+        info?.hint,
+        info?.code ? `Code: ${info.code}` : null,
+      ].filter(Boolean).join(" — ");
       setMessage(
-        error instanceof Error ? error.message : "Could not publish post."
+        "Could not publish post: " +
+        (reason || (error instanceof Error ? error.message : "Unknown error. Check the browser console for details."))
       );
     } finally {
       setSaving(false);
