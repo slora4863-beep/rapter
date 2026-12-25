@@ -170,13 +170,9 @@ export default function HomePage() {
 
   const loadData = useCallback(async (uid: string) => {
     // Ensure PostgREST requests carry the signed-in user's JWT, not the anon key role.
-    let { data: sessionData } = await supabase.auth.getSession();
-    let activeSession = sessionData.session;
-
-    if (!activeSession || activeSession.user.id !== uid) {
-      const refreshed = await supabase.auth.refreshSession();
-      activeSession = refreshed.data.session;
-    }
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const activeSession = sessionData.session;
+    if (sessionError) throw sessionError;
 
     if (!activeSession || activeSession.user.id !== uid) {
       setMessage("Your login session is not available. Please sign in again.");
@@ -480,12 +476,9 @@ export default function HomePage() {
   async function loadConversations(uid:string) {
     setMessagesLoading(true);
     try {
-      let { data: sessionData } = await supabase.auth.getSession();
-      let activeSession = sessionData.session;
-      if (!activeSession || activeSession.user.id !== uid) {
-        const refreshed = await supabase.auth.refreshSession();
-        activeSession = refreshed.data.session;
-      }
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const activeSession = sessionData.session;
+    if (sessionError) throw sessionError;
       if (!activeSession || activeSession.user.id !== uid) throw new Error("Your login session expired. Please sign in again.");
 
       const {data,error}=await supabase.from("conversations").select("id,user_one,user_two,created_at,last_message_at").order("last_message_at",{ascending:false});
@@ -539,12 +532,9 @@ export default function HomePage() {
     setSendingMessage(true);
     setMessage("");
     try {
-      let { data: sessionData } = await supabase.auth.getSession();
-      let activeSession = sessionData.session;
-      if (!activeSession || activeSession.user.id !== userId) {
-        const refreshed = await supabase.auth.refreshSession();
-        activeSession = refreshed.data.session;
-      }
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const activeSession = sessionData.session;
+      if (sessionError) throw sessionError;
       if (!activeSession || activeSession.user.id !== userId) {
         router.replace("/login");
         throw new Error("Your login session expired. Please sign in again.");
@@ -573,12 +563,9 @@ export default function HomePage() {
   async function loadActivity(uid: string) {
     setActivityLoading(true);
     try {
-      let { data: sessionData } = await supabase.auth.getSession();
-      let activeSession = sessionData.session;
-      if (!activeSession || activeSession.user.id !== uid) {
-        const refreshed = await supabase.auth.refreshSession();
-        activeSession = refreshed.data.session;
-      }
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const activeSession = sessionData.session;
+    if (sessionError) throw sessionError;
       if (!activeSession || activeSession.user.id !== uid) {
         throw new Error("Your login session expired. Please sign in again.");
       }
@@ -1274,13 +1261,10 @@ export default function HomePage() {
     try {
       // Verify the active Supabase session immediately before writing.
       // This prevents a stale UI userId from being used with an anonymous request.
-      let { data: sessionData } = await supabase.auth.getSession();
-      let activeSession = sessionData.session;
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const activeSession = sessionData.session;
 
-      if (!activeSession) {
-        const refreshed = await supabase.auth.refreshSession();
-        activeSession = refreshed.data.session;
-      }
+      if (sessionError) throw sessionError;
 
       if (!activeSession?.user) {
         router.replace("/login");
@@ -1320,13 +1304,10 @@ export default function HomePage() {
 
     try {
       // Confirm the signed-in session before attempting an owner-only delete.
-      let { data: sessionData } = await supabase.auth.getSession();
-      let activeSession = sessionData.session;
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const activeSession = sessionData.session;
 
-      if (!activeSession) {
-        const refreshed = await supabase.auth.refreshSession();
-        activeSession = refreshed.data.session;
-      }
+      if (sessionError) throw sessionError;
 
       if (!activeSession?.user) {
         router.replace("/login");
