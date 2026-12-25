@@ -11,7 +11,12 @@ type Profile = {
   username: string | null;
   bio: string | null;
   avatar_path: string | null;
+  cover_image_path?: string | null;
+  profile_theme?: string | null;
+  website_url?: string | null;
+  featured_post_id?: string | null;
   avatar_url?: string;
+  cover_url?: string;
 };
 
 type Comment = {
@@ -53,27 +58,22 @@ type Community = {
   created_at: string;
   member_count: number;
 };
+type DiscussionReply = { id: string; discussion_id: string; author_id: string; content: string; created_at: string; author?: Profile };
+type CommunityDiscussion = { id: string; community_id: string; author_id: string; title: string; content: string; is_announcement: boolean; is_pinned: boolean; created_at: string; author?: Profile; replies: DiscussionReply[] };
 
 const BUCKET = "rapter-media";
 
 // Generate temporary URLs for profile pictures stored in the private bucket.
 async function addAvatarUrls(items: Profile[]): Promise<Profile[]> {
-  return Promise.all(
-    items.map(async (person) => {
-      if (!person.avatar_path) return { ...person, avatar_url: "" };
-
-      const { data, error } = await supabase.storage
-        .from(BUCKET)
-        .createSignedUrl(person.avatar_path, 3600);
-
-      if (error) {
-        console.error("Could not load profile picture:", error.message);
-        return { ...person, avatar_url: "" };
-      }
-
-      return { ...person, avatar_url: data?.signedUrl ?? "" };
-    })
-  );
+  return Promise.all(items.map(async (person) => {
+    const [avatar, cover] = await Promise.all([
+      person.avatar_path ? supabase.storage.from(BUCKET).createSignedUrl(person.avatar_path, 3600) : Promise.resolve({ data: null, error: null }),
+      person.cover_image_path ? supabase.storage.from(BUCKET).createSignedUrl(person.cover_image_path, 3600) : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (avatar.error) console.error("Could not load profile picture:", avatar.error.message);
+    if (cover.error) console.error("Could not load profile cover:", cover.error.message);
+    return { ...person, avatar_url: avatar.data?.signedUrl ?? "", cover_url: cover.data?.signedUrl ?? "" };
+  }));
 }
 
 export default function HomePage() {
@@ -93,6 +93,10 @@ export default function HomePage() {
   const [postText, setPostText] = useState("");
   const [postFile, setPostFile] = useState<File | null>(null);
   const [profileFile, setProfileFile] = useState<File | null>(null);
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [profileTheme, setProfileTheme] = useState("midnight");
+  const [websiteUrl, setWebsiteUrl] = useState("");
+  const [featuredPostId, setFeaturedPostId] = useState("");
 
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
@@ -125,6 +129,12 @@ export default function HomePage() {
   const [communityDescription, setCommunityDescription] = useState("");
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communitiesLoading, setCommunitiesLoading] = useState(false);
+  const [communityDiscussions, setCommunityDiscussions] = useState<CommunityDiscussion[]>([]);
+  const [discussionsLoading, setDiscussionsLoading] = useState(false);
+  const [discussionTitle, setDiscussionTitle] = useState("");
+  const [discussionDraft, setDiscussionDraft] = useState("");
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [discussionSubmitting, setDiscussionSubmitting] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState("");
   const [conversationMessages, setConversationMessages] = useState<DirectMessage[]>([]);
@@ -158,6 +168,9 @@ export default function HomePage() {
       setDisplayName(currentProfile.display_name ?? "");
       setUsername(currentProfile.username ?? "");
       setBio(currentProfile.bio ?? "");
+      setProfileTheme(currentProfile.profile_theme || "midnight");
+      setWebsiteUrl(currentProfile.website_url ?? "");
+      setFeaturedPostId(currentProfile.featured_post_id ?? "");
     }
 
     const { data: postData, error: postError } = await supabase
@@ -685,18 +698,112 @@ export default function HomePage() {
     }
   }
 
+  async function loadCommunityDiscussions(communityId: string) {
+    setDiscussionsLoading(true);
+    const { data, error } = await supabase.from("community_discussions").select("*").eq("community_id", communityId).order("is_pinned", { ascending: false }).order("created_at", { ascending: false });
+    if (error) {
+      setMessage("Could not load community discussions: " + error.message);
+      setCommunityDiscussions([]);
+      setDiscussionsLoading(false);
+      return;
+    }
+    const rows = (data ?? []) as Omit<CommunityDiscussion, "author" | "replies">[];
+    const discussionIds = rows.map(row => row.id);
+    const replyResult = discussionIds.length
+      ? await supabase.from("community_discussion_replies").select("*").in("discussion_id", discussionIds).order("created_at", { ascending: true })
+      : { data: [], error: null };
+    if (replyResult.error) setMessage("Could not load discussion replies: " + replyResult.error.message);
+    const replies = (replyResult.data ?? []) as DiscussionReply[];
+    const authorIds = [...new Set([...rows.map(row => row.author_id), ...replies.map(row => row.author_id)])];
+    let authors: Profile[] = [];
+    if (authorIds.length) {
+      const people = await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id").in("id", authorIds);
+      if (!people.error) authors = await addAvatarUrls((people.data ?? []) as Profile[]);
+    }
+    setCommunityDiscussions(rows.map(row => ({
+      ...row,
+      author: authors.find(person => person.id === row.author_id),
+      replies: replies.filter(reply => reply.discussion_id === row.id).map(reply => ({
+        ...reply, author: authors.find(person => person.id === reply.author_id),
+      })),
+    })));
+    setDiscussionsLoading(false);
+  }
+
+  async function createDiscussion() {
+    if (!selectedCommunity || !communityMemberIds.includes(selectedCommunity.id) && selectedCommunity.created_by !== userId) return;
+    const title = discussionTitle.trim();
+    const content = discussionDraft.trim();
+    if (title.length < 3 || !content) {
+      setMessage("Add a discussion title and message first.");
+      return;
+    }
+    setDiscussionSubmitting(true);
+    const { error } = await supabase.from("community_discussions").insert({
+      community_id: selectedCommunity.id, author_id: userId, title, content,
+    });
+    if (error) setMessage("Could not publish discussion: " + error.message);
+    else {
+      setDiscussionTitle(""); setDiscussionDraft("");
+      await loadCommunityDiscussions(selectedCommunity.id);
+      setMessage("Discussion published!");
+    }
+    setDiscussionSubmitting(false);
+  }
+
+  async function replyToDiscussion(discussionId: string) {
+    const content = (replyDrafts[discussionId] ?? "").trim();
+    if (!content) return;
+    setDiscussionSubmitting(true);
+    const { error } = await supabase.from("community_discussion_replies").insert({
+      discussion_id: discussionId, author_id: userId, content,
+    });
+    if (error) setMessage("Could not add reply: " + error.message);
+    else {
+      setReplyDrafts(old => ({ ...old, [discussionId]: "" }));
+      if (selectedCommunity) await loadCommunityDiscussions(selectedCommunity.id);
+    }
+    setDiscussionSubmitting(false);
+  }
+
+  async function moderateDiscussion(discussion: CommunityDiscussion, field: "is_pinned" | "is_announcement") {
+    if (!selectedCommunity) return;
+    const { error } = await supabase.from("community_discussions").update({ [field]: !discussion[field] }).eq("id", discussion.id);
+    if (error) setMessage("Could not update discussion: " + error.message);
+    else await loadCommunityDiscussions(selectedCommunity.id);
+  }
+
+  async function deleteDiscussion(discussionId: string) {
+    if (!window.confirm("Delete this discussion and its replies?")) return;
+    const { error } = await supabase.from("community_discussions").delete().eq("id", discussionId);
+    if (error) setMessage("Could not delete discussion: " + error.message);
+    else if (selectedCommunity) await loadCommunityDiscussions(selectedCommunity.id);
+  }
+
+  useEffect(() => {
+    if (selectedCommunity && (communityMemberIds.includes(selectedCommunity.id) || selectedCommunity.created_by === userId)) {
+      loadCommunityDiscussions(selectedCommunity.id);
+    } else {
+      setCommunityDiscussions([]);
+    }
+  }, [selectedCommunity?.id, communityMemberIds, userId]);
+
   async function saveProfile() {
     setSaving(true);
     setMessage("");
 
     try {
       let avatarPath = profile?.avatar_path ?? null;
+      let coverPath = profile?.cover_image_path ?? null;
 
-      if (profileFile) {
-        avatarPath = await uploadImage(profileFile, "profile");
-      }
+      if (profileFile) avatarPath = await uploadImage(profileFile, "profile");
+      if (coverFile) coverPath = await uploadImage(coverFile, "profile-covers");
 
       const cleanUsername = username.trim().replace(/^@/, "").toLowerCase();
+      const cleanWebsite = websiteUrl.trim();
+      if (cleanWebsite && !/^https?:\/\//i.test(cleanWebsite)) {
+        throw new Error("Website link must start with https:// or http://.");
+      }
 
       const { error } = await supabase
         .from("profiles")
@@ -705,12 +812,17 @@ export default function HomePage() {
           username: cleanUsername || null,
           bio: bio.trim(),
           avatar_path: avatarPath,
+          cover_image_path: coverPath,
+          profile_theme: profileTheme,
+          website_url: cleanWebsite || null,
+          featured_post_id: featuredPostId || null,
         })
         .eq("id", userId);
 
       if (error) throw error;
 
       setProfileFile(null);
+      setCoverFile(null);
       await loadData(userId);
       setMessage("Profile updated successfully!");
     } catch (error: unknown) {
@@ -743,7 +855,7 @@ export default function HomePage() {
       await Promise.all([
         supabase
           .from("profiles")
-          .select("id, display_name, username, bio, avatar_path")
+          .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
           .or(`display_name.ilike.${pattern},username.ilike.${pattern}`)
           .limit(100),
         supabase
@@ -1102,6 +1214,15 @@ export default function HomePage() {
             <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
               <h2 className="mb-6 text-2xl font-bold">Your Profile</h2>
 
+              <div className="mb-6 overflow-hidden rounded-2xl border border-white/10">
+                {profile?.cover_url ? <img src={profile.cover_url} alt="Profile cover" className="h-36 w-full object-cover" /> : <div className="h-36 w-full bg-gradient-to-r from-blue-950 via-indigo-900 to-slate-900" />}
+                <div className="p-4">
+                  <p className="font-semibold">Cover image</p>
+                  <input type="file" accept="image/*" onChange={e => setCoverFile(e.target.files?.[0] ?? null)} className="mt-2 block max-w-full text-xs text-gray-400" />
+                  {coverFile && <p className="mt-1 text-xs text-blue-300">Selected: {coverFile.name}</p>}
+                </div>
+              </div>
+
               <div className="mb-6 flex items-center gap-4">
                 {profile?.avatar_url ? (
                   <img
@@ -1159,6 +1280,18 @@ export default function HomePage() {
                 placeholder="Tell people a little about yourself..."
               />
 
+              <label className="mb-2 block text-sm text-gray-400">Profile theme</label>
+              <select value={profileTheme} onChange={e => setProfileTheme(e.target.value)} className="mb-4 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm">
+                <option value="midnight">Midnight blue</option><option value="ocean">Ocean teal</option><option value="sunset">Sunset violet</option>
+              </select>
+              <label className="mb-2 block text-sm text-gray-400">Website or social link</label>
+              <input value={websiteUrl} onChange={e => setWebsiteUrl(e.target.value)} maxLength={300} placeholder="https://your-site.com" className="mb-4 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500" />
+              <label className="mb-2 block text-sm text-gray-400">Featured post</label>
+              <select value={featuredPostId} onChange={e => setFeaturedPostId(e.target.value)} className="mb-5 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm">
+                <option value="">No featured post</option>
+                {posts.filter(post => post.user_id === userId).map(post => <option key={post.id} value={post.id}>{(post.content || "Image post").slice(0, 70)}</option>)}
+              </select>
+
               <div className="mb-5 flex flex-wrap gap-5 border-y border-white/10 py-4 text-sm text-gray-400">
                 <button
                   type="button"
@@ -1196,7 +1329,9 @@ export default function HomePage() {
               >
                 ← Back
               </button>
-              <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
+              <div className={`overflow-hidden rounded-2xl border border-white/10 p-0 ${publicProfile.profile_theme === "ocean" ? "bg-[#0d2528]" : publicProfile.profile_theme === "sunset" ? "bg-[#24172d]" : "bg-[#111a2b]"}`}>
+                {publicProfile.cover_url ? <img src={publicProfile.cover_url} alt="Profile cover" className="h-44 w-full object-cover" /> : <div className={`h-44 w-full ${publicProfile.profile_theme === "ocean" ? "bg-gradient-to-r from-teal-950 to-cyan-900" : publicProfile.profile_theme === "sunset" ? "bg-gradient-to-r from-fuchsia-950 to-orange-900" : "bg-gradient-to-r from-blue-950 to-slate-900"}`} />}
+                <div className="p-6">
                 <div className="flex flex-wrap items-center gap-4">
                   {publicProfile.avatar_url ? (
                     <img
@@ -1219,10 +1354,9 @@ export default function HomePage() {
                   </div>
                 </div>
                 {publicProfile.bio && (
-                  <p className="mt-5 whitespace-pre-wrap text-sm leading-6 text-gray-300">
-                    {publicProfile.bio}
-                  </p>
+                  <p className="mt-5 whitespace-pre-wrap text-sm leading-6 text-gray-300">{publicProfile.bio}</p>
                 )}
+                {publicProfile.website_url && <a href={publicProfile.website_url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm text-blue-300 underline">{publicProfile.website_url}</a>}
                 <div className="mt-5 flex flex-wrap gap-6 border-t border-white/10 pt-4 text-sm text-gray-400">
                   <span>
                     <strong className="text-white">
@@ -1277,7 +1411,15 @@ export default function HomePage() {
                     Edit profile
                   </button>
                 )}
+                </div>
               </div>
+
+              {publicProfile.featured_post_id && posts.find(post => post.id === publicProfile.featured_post_id) && (
+                <div className="mt-5 rounded-2xl border border-blue-500/30 bg-blue-500/5 p-5">
+                  <p className="mb-3 text-xs font-bold uppercase tracking-widest text-blue-300">Featured post</p>
+                  {(() => { const featured = posts.find(post => post.id === publicProfile.featured_post_id)!; return <><p className="whitespace-pre-wrap text-sm text-gray-200">{featured.content}</p>{featured.image_url && <img src={featured.image_url} alt="Featured post" className="mt-3 max-h-80 w-full rounded-xl object-contain" />}</>; })()}
+                </div>
+              )}
 
               <h3 className="mb-4 mt-7 text-xl font-bold">Posts</h3>
               <div className="space-y-4">
@@ -1781,6 +1923,34 @@ export default function HomePage() {
                             {saving ? "Publishing..." : "Publish to community"}
                           </button>
                         </div>
+                      </div>
+                      <div className="my-6 rounded-2xl border border-blue-500/20 bg-[#111a2b] p-5">
+                        <p className="mb-3 text-xs font-bold uppercase tracking-widest text-blue-300">Community discussions</p>
+                        <input value={discussionTitle} onChange={e => setDiscussionTitle(e.target.value.slice(0,140))} maxLength={140} placeholder="Discussion title" className="mb-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500" />
+                        <textarea value={discussionDraft} onChange={e => setDiscussionDraft(e.target.value.slice(0,10000))} rows={4} maxLength={10000} placeholder="Start a discussion with your community..." className="w-full resize-y rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500" />
+                        <div className="mt-3 flex items-center justify-between gap-3"><span className="text-xs text-gray-500">Start a topic, ask a question, or share an idea.</span><button onClick={createDiscussion} disabled={discussionSubmitting || discussionTitle.trim().length < 3 || !discussionDraft.trim()} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">{discussionSubmitting ? "Publishing..." : "＋ Start discussion"}</button></div>
+                      </div>
+                      <div className="mb-7 space-y-4">
+                        {discussionsLoading ? <p className="py-6 text-center text-sm text-gray-400">Loading discussions...</p> : communityDiscussions.length === 0 ? <p className="rounded-xl border border-white/10 p-6 text-center text-sm text-gray-400">No discussions yet. Start the first one.</p> : communityDiscussions.map(discussion => {
+                          const canModerate = selectedCommunity.created_by === userId || communities.find(c => c.id === selectedCommunity.id)?.created_by === userId;
+                          return <article key={discussion.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                              {discussion.is_announcement && <span className="rounded-full bg-amber-500/15 px-2 py-1 text-amber-300">Announcement</span>}
+                              {discussion.is_pinned && <span className="rounded-full bg-blue-500/15 px-2 py-1 text-blue-300">Pinned</span>}
+                              <span>{discussion.author?.display_name || discussion.author?.username || "Community member"} · {formatDate(discussion.created_at)}</span>
+                            </div>
+                            <h5 className="mt-3 text-lg font-bold">{discussion.title}</h5>
+                            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-300">{discussion.content}</p>
+                            <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+                              {discussion.replies.map(reply => <div key={reply.id} className="rounded-xl bg-[#080d19] p-3"><p className="text-xs font-semibold text-blue-300">{reply.author?.display_name || reply.author?.username || "Member"}</p><p className="mt-1 whitespace-pre-wrap text-sm text-gray-300">{reply.content}</p></div>)}
+                              <div className="flex gap-2"><input value={replyDrafts[discussion.id] ?? ""} onChange={e => setReplyDrafts(old => ({...old,[discussion.id]:e.target.value.slice(0,5000)}))} maxLength={5000} placeholder="Write a reply..." className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#080d19] px-3 py-2 text-sm" /><button onClick={() => replyToDiscussion(discussion.id)} disabled={discussionSubmitting || !(replyDrafts[discussion.id] ?? "").trim()} className="rounded-lg border border-blue-500/40 px-3 py-2 text-sm text-blue-300 disabled:opacity-50">Reply</button></div>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-3 text-xs">
+                              {canModerate && <><button onClick={() => moderateDiscussion(discussion,"is_pinned")} className="text-blue-300">{discussion.is_pinned ? "Unpin" : "Pin"}</button><button onClick={() => moderateDiscussion(discussion,"is_announcement")} className="text-amber-300">{discussion.is_announcement ? "Remove announcement" : "Make announcement"}</button></>}
+                              {(discussion.author_id === userId || canModerate) && <button onClick={() => deleteDiscussion(discussion.id)} className="text-red-300">Delete</button>}
+                            </div>
+                          </article>;
+                        })}
                       </div>
                       <h4 className="mb-4 text-xl font-bold">Community posts</h4>
                       <div className="space-y-4">
