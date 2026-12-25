@@ -38,6 +38,7 @@ type Post = {
 
 type Conversation = { id:string; user_one:string; user_two:string; created_at:string; last_message_at:string; otherProfile?:Profile };
 type DirectMessage = { id:string; conversation_id:string; sender_id:string; message_type:"text"|"post"; content:string|null; shared_post_id:string|null; created_at:string; read_at:string|null };
+type ActivityNotification = { id:string; recipient_id:string; actor_id:string; type:string; post_id:string|null; read_at:string|null; created_at:string; actor?:Profile };
 type FanRow = {
   fan_id: string;
   creator_id: string;
@@ -130,6 +131,9 @@ export default function HomePage() {
   const [dmDraft, setDmDraft] = useState("");
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [activityItems, setActivityItems] = useState<ActivityNotification[]>([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [unreadByConversation, setUnreadByConversation] = useState<Record<string, number>>({});
 
   function openPublicProfile(person: Profile) {
     setPublicProfile(person);
@@ -364,11 +368,41 @@ export default function HomePage() {
       await loadData(data.user.id);
       await loadCommunities();
       await loadConversations(data.user.id);
+      await loadActivity(data.user.id);
+      await refreshUnreadMessages(data.user.id);
       setLoading(false);
     }
 
     initialize();
   }, [router, loadData, loadCommunities]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const channel = supabase
+      .channel("rapter-live-" + userId)
+      .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: "recipient_id=eq." + userId }, () => {
+        loadActivity(userId);
+      })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, (payload) => {
+        const incoming = payload.new as DirectMessage;
+        if (incoming.sender_id === userId) return;
+        refreshUnreadMessages(userId);
+        if (incoming.conversation_id === activeConversationId) {
+          supabase.rpc("mark_rapter_messages_read", { p_conversation_id: incoming.conversation_id })
+            .then(() => openConversation(conversations.find((chat) => chat.id === incoming.conversation_id) as Conversation));
+        } else {
+          loadConversations(userId);
+        }
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, () => {
+        if (activeConversationId) {
+          const current = conversations.find((chat) => chat.id === activeConversationId);
+          if (current) openConversation(current);
+        }
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [userId, activeConversationId]);
 
   async function loadConversations(uid:string) {
     setMessagesLoading(true);
@@ -386,6 +420,9 @@ export default function HomePage() {
     setActiveConversationId(conversation.id);setSection("Messages");setMessagesLoading(true);
     const {data,error}=await supabase.from("messages").select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").eq("conversation_id",conversation.id).order("created_at",{ascending:true});
     if(error){setMessage("Could not open conversation: "+error.message);setConversationMessages([]);}else setConversationMessages((data??[]) as DirectMessage[]);
+    const readResult = await supabase.rpc("mark_rapter_messages_read", { p_conversation_id: conversation.id });
+    if (readResult.error) setMessage("Could not mark messages as read: " + readResult.error.message);
+    await refreshUnreadMessages(userId);
     setMessagesLoading(false);
   }
 
@@ -408,8 +445,84 @@ export default function HomePage() {
     setSendingMessage(true);setMessage("");
     const {data,error}=await supabase.from("messages").insert({conversation_id:activeConversationId,sender_id:userId,message_type:"text",content}).select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").single();
     if(error)setMessage("Message could not be sent: "+error.message);
-    else{setConversationMessages(old=>[...old,data as DirectMessage]);setDmDraft("");await loadConversations(userId);}
+    else{setConversationMessages(old=>[...old,data as DirectMessage]);setDmDraft("");await loadConversations(userId);await refreshUnreadMessages(userId);}
     setSendingMessage(false);
+  }
+
+  async function loadActivity(uid: string) {
+    setActivityLoading(true);
+    const { data, error } = await supabase
+      .from("notifications")
+      .select("id,recipient_id,actor_id,type,post_id,read_at,created_at")
+      .eq("recipient_id", uid)
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) {
+      setMessage("Could not load activity: " + error.message);
+      setActivityItems([]);
+      setActivityLoading(false);
+      return;
+    }
+    const rows = (data ?? []) as ActivityNotification[];
+    const actorIds = [...new Set(rows.map((item) => item.actor_id))];
+    let actors: Profile[] = [];
+    if (actorIds.length) {
+      const result = await supabase
+        .from("profiles")
+        .select("id,display_name,username,bio,avatar_path")
+        .in("id", actorIds);
+      if (!result.error) actors = await addAvatarUrls((result.data ?? []) as Profile[]);
+    }
+    setActivityItems(rows.map((item) => ({
+      ...item,
+      actor: actors.find((person) => person.id === item.actor_id),
+    })));
+    setActivityLoading(false);
+  }
+
+  async function refreshUnreadMessages(uid: string) {
+    const { data, error } = await supabase
+      .from("messages")
+      .select("conversation_id")
+      .is("read_at", null)
+      .neq("sender_id", uid);
+    if (error) {
+      console.error("Could not refresh unread messages:", error.message);
+      return;
+    }
+    const counts: Record<string, number> = {};
+    for (const row of data ?? []) counts[row.conversation_id] = (counts[row.conversation_id] ?? 0) + 1;
+    setUnreadByConversation(counts);
+  }
+
+  async function markActivityRead(item: ActivityNotification) {
+    if (item.read_at) return;
+    const { error } = await supabase
+      .from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("id", item.id)
+      .eq("recipient_id", userId);
+    if (error) {
+      setMessage("Could not update activity: " + error.message);
+      return;
+    }
+    setActivityItems((old) => old.map((entry) =>
+      entry.id === item.id ? { ...entry, read_at: new Date().toISOString() } : entry
+    ));
+  }
+
+  async function openActivityItem(item: ActivityNotification) {
+    await markActivityRead(item);
+    if (item.type === "fan" && item.actor) {
+      openPublicProfile(item.actor);
+      return;
+    }
+    setSection("Home");
+    if (item.post_id) {
+      setOpenCommentsPostId(item.post_id);
+    } else {
+      setMessage("This activity is no longer linked to a post.");
+    }
   }
 
   async function handleLogout() {
@@ -954,6 +1067,7 @@ export default function HomePage() {
               "History",
               "Communities",
               "Messages",
+              "Activity",
             ].map((item) => (
               <button
                 key={item}
@@ -970,7 +1084,8 @@ export default function HomePage() {
                 {item === "History" && "↺ "}
                 {item === "Communities" && "◇ "}
                 {item === "Messages" && "✉ "}
-                {item}
+                {item === "Activity" && "◉ "}
+                {item}{item === "Activity" && activityItems.some((entry) => !entry.read_at) ? ` · ${activityItems.filter((entry) => !entry.read_at).length}` : ""}{item === "Messages" && Object.values(unreadByConversation).reduce((sum, count) => sum + count, 0) > 0 ? ` · ${Object.values(unreadByConversation).reduce((sum, count) => sum + count, 0)}` : ""}
               </button>
             ))}
           </nav>
@@ -1192,16 +1307,37 @@ export default function HomePage() {
             </div>
           )}
 
+          {section === "Activity" && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div><h2 className="text-3xl font-bold">Activity</h2><p className="mt-1 text-sm text-gray-400">Your latest activity on RAPTER.</p></div>
+                <button onClick={() => loadActivity(userId)} disabled={activityLoading} className="rounded-lg border border-white/15 px-4 py-2 text-sm disabled:opacity-50">{activityLoading ? "Refreshing..." : "Refresh"}</button>
+              </div>
+              {activityLoading && activityItems.length === 0 ? <p className="rounded-2xl border border-white/10 bg-[#111a2b] p-8 text-center text-gray-400">Loading activity...</p> :
+                activityItems.length === 0 ? <p className="rounded-2xl border border-white/10 bg-[#111a2b] p-10 text-center text-gray-400">You're all caught up. New Fans, likes, and comments will appear here.</p> :
+                <div className="space-y-3">{activityItems.map((item) => {
+                  const actorName = item.actor?.display_name || (item.actor?.username ? "@" + item.actor.username : "A RAPTER member");
+                  const description = item.type === "fan" ? "became your Fan" : item.type === "like" ? "liked your post" : item.type === "comment" ? "commented on your post" : "interacted with you";
+                  return <button key={item.id} onClick={() => openActivityItem(item)} className={`flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition hover:border-blue-500/50 ${item.read_at ? "border-white/10 bg-[#111a2b]" : "border-blue-500/30 bg-blue-500/10"}`}>
+                    {item.actor?.avatar_url ? <img src={item.actor.avatar_url} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover"/> : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-300">{actorName.charAt(0).toUpperCase()}</span>}
+                    <span className="min-w-0 flex-1"><span className="block text-sm text-gray-100"><strong>{actorName}</strong> {description}</span><span className="mt-1 block text-xs text-gray-500">{formatDate(item.created_at)}</span></span>
+                    {!item.read_at && <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-blue-400" aria-label="Unread"/>}
+                  </button>;
+                })}</div>
+              }
+            </div>
+          )}
+
           {section === "Messages" && (
             <div className="space-y-5">
               <div className="flex items-center justify-between gap-3"><div><h2 className="text-3xl font-bold">Messages</h2><p className="mt-1 text-sm text-gray-400">Private chats between mutual fans.</p></div><button onClick={()=>loadConversations(userId)} className="rounded-lg border border-white/15 px-4 py-2 text-sm">Refresh</button></div>
               <div className="grid min-h-[520px] gap-4 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.6fr)]">
                 <aside className="rounded-2xl border border-white/10 bg-[#111a2b] p-3"><h3 className="px-2 py-2 font-semibold">Conversations</h3>
-                  {messagesLoading&&conversations.length===0?<p className="p-4 text-sm text-gray-400">Loading...</p>:conversations.length===0?<p className="p-4 text-sm text-gray-400">No chats yet. Open someone's profile and press Message. You must both be Fans of each other.</p>:conversations.map(chat=><button key={chat.id} onClick={()=>openConversation(chat)} className={`flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-white/5 ${activeConversationId===chat.id?"bg-blue-600/15":""}`}>{chat.otherProfile?.avatar_url?<img src={chat.otherProfile.avatar_url} alt="" className="h-10 w-10 rounded-full object-cover"/>:<span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}<span className="truncate text-sm font-semibold">{chat.otherProfile?.display_name||chat.otherProfile?.username||"RAPTER user"}</span></button>)}
+                  {messagesLoading&&conversations.length===0?<p className="p-4 text-sm text-gray-400">Loading...</p>:conversations.length===0?<p className="p-4 text-sm text-gray-400">No chats yet. Open someone's profile and press Message. You must both be Fans of each other.</p>:conversations.map(chat=><button key={chat.id} onClick={()=>openConversation(chat)} className={`flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-white/5 ${activeConversationId===chat.id?"bg-blue-600/15":""}`}>{chat.otherProfile?.avatar_url?<img src={chat.otherProfile.avatar_url} alt="" className="h-10 w-10 rounded-full object-cover"/>:<span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}<span className="truncate text-sm font-semibold">{chat.otherProfile?.display_name||chat.otherProfile?.username||"RAPTER user"}</span>{unreadByConversation[chat.id] ? <span className="ml-auto rounded-full bg-blue-600 px-2 py-0.5 text-xs text-white">{unreadByConversation[chat.id]}</span> : null}</button>)}
                 </aside>
                 <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b]">
                   {activeConversationId?<><header className="border-b border-white/10 px-5 py-4 font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</header>
-                    <div className="flex-1 space-y-3 overflow-y-auto p-4">{messagesLoading?<p className="py-8 text-center text-sm text-gray-400">Loading messages...</p>:conversationMessages.length===0?<p className="py-12 text-center text-sm text-gray-400">Say hello to start the conversation.</p>:conversationMessages.map(item=><div key={item.id} className={`flex ${item.sender_id===userId?"justify-end":"justify-start"}`}><div className={`max-w-[85%] rounded-2xl px-4 py-3 ${item.sender_id===userId?"bg-blue-600 text-white":"bg-[#080d19] text-gray-200"}`}><p className="whitespace-pre-wrap break-words text-sm leading-6">{item.content||"Shared a post"}</p><p className="mt-1 text-right text-[10px] opacity-60">{formatDate(item.created_at)}</p></div></div>)}</div>
+                    <div className="flex-1 space-y-3 overflow-y-auto p-4">{messagesLoading?<p className="py-8 text-center text-sm text-gray-400">Loading messages...</p>:conversationMessages.length===0?<p className="py-12 text-center text-sm text-gray-400">Say hello to start the conversation.</p>:conversationMessages.map(item=><div key={item.id} className={`flex ${item.sender_id===userId?"justify-end":"justify-start"}`}><div className={`max-w-[85%] rounded-2xl px-4 py-3 ${item.sender_id===userId?"bg-blue-600 text-white":"bg-[#080d19] text-gray-200"}`}><p className="whitespace-pre-wrap break-words text-sm leading-6">{item.content||"Shared a post"}</p><p className="mt-1 text-right text-[10px] opacity-60">{formatDate(item.created_at)}{item.sender_id===userId ? (item.read_at ? " · Seen" : " · Sent") : ""}</p></div></div>)}</div>
                     <form onSubmit={e=>{e.preventDefault();sendDirectMessage();}} className="flex gap-2 border-t border-white/10 p-4"><input value={dmDraft} onChange={e=>setDmDraft(e.target.value.slice(0,2000))} maxLength={2000} placeholder="Write a message..." className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#080d19] px-4 py-3 text-sm outline-none focus:border-blue-500"/><button type="submit" disabled={sendingMessage||!dmDraft.trim()} className="rounded-xl bg-blue-600 px-5 text-sm font-semibold disabled:opacity-50">{sendingMessage?"Sending...":"Send"}</button></form>
                   </>:<div className="flex flex-1 flex-col items-center justify-center p-8 text-center"><span className="text-4xl">✉</span><h3 className="mt-4 text-lg font-semibold">Your messages</h3><p className="mt-2 text-sm text-gray-400">Choose a conversation or visit a profile and press Message.</p></div>}
                 </section>
