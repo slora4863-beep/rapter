@@ -400,6 +400,7 @@ export default function HomePage() {
       await loadCommunities();
       await loadConversations(data.user.id);
       await loadActivity(data.user.id);
+      await loadFanRequests(data.user.id);
       await refreshUnreadMessages(data.user.id);
       setLoading(false);
     }
@@ -1061,19 +1062,28 @@ export default function HomePage() {
           .eq("creator_id", creatorId);
 
         if (error) throw error;
+      } else if (publicProfile?.id === creatorId && publicProfile.is_private) {
+        if (outgoingFanRequestIds.includes(creatorId)) {
+          const { error } = await supabase.from("fan_requests").delete().eq("requester_id", userId).eq("creator_id", creatorId);
+          if (error) throw error;
+          setOutgoingFanRequestIds(ids => ids.filter(id => id !== creatorId));
+          setMessage("Fan request cancelled.");
+        } else {
+          const { error } = await supabase.from("fan_requests").insert({ requester_id: userId, creator_id: creatorId });
+          if (error) throw error;
+          setOutgoingFanRequestIds(ids => [...ids, creatorId]);
+          setMessage("Fan request sent.");
+        }
       } else {
         const { error } = await supabase.from("fans").insert({
           fan_id: userId,
           creator_id: creatorId,
         });
-
         if (error) throw error;
       }
 
       await loadData(userId);
-      setMessage(
-        alreadyFan ? "You are no longer a fan." : "You are now a fan!"
-      );
+      if (!(publicProfile?.id === creatorId && publicProfile.is_private && !alreadyFan)) setMessage(alreadyFan ? "You are no longer a fan." : "You are now a fan!");
     } catch (error) {
       setMessage(
         "Could not update fan status: " +
@@ -1084,6 +1094,49 @@ export default function HomePage() {
         current.filter((id) => id !== creatorId)
       );
     }
+  }
+
+  async function loadFanRequests(uid: string) {
+    const [{ data: incoming, error: incomingError }, { data: outgoing, error: outgoingError }] = await Promise.all([
+      supabase.from("fan_requests").select("id,requester_id,creator_id,created_at").eq("creator_id", uid).order("created_at", { ascending: false }),
+      supabase.from("fan_requests").select("id,requester_id,creator_id,created_at").eq("requester_id", uid),
+    ]);
+    if (incomingError || outgoingError) { setMessage("Could not load fan requests: " + (incomingError?.message || outgoingError?.message)); return; }
+    const rows = (incoming ?? []) as FanRequest[];
+    const requesterIds = [...new Set(rows.map(row => row.requester_id))];
+    let people: Profile[] = [];
+    if (requesterIds.length) {
+      const { data } = await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id,is_private").in("id", requesterIds);
+      people = await addAvatarUrls((data ?? []) as Profile[]);
+    }
+    setIncomingFanRequests(rows.map(row => ({ ...row, requester: people.find(person => person.id === row.requester_id) })));
+    setOutgoingFanRequestIds((outgoing ?? []).map(row => row.creator_id));
+  }
+
+  async function respondToFanRequest(request: FanRequest, approve: boolean) {
+    setSaving(true);
+    const { error: deleteError } = await supabase.from("fan_requests").delete().eq("id", request.id);
+    if (deleteError) { setMessage("Could not update request: " + deleteError.message); setSaving(false); return; }
+    if (approve) {
+      const { error } = await supabase.from("fans").upsert({ fan_id: request.requester_id, creator_id: userId }, { onConflict: "fan_id,creator_id", ignoreDuplicates: true });
+      if (error) { setMessage("Request removed, but approval failed: " + error.message); setSaving(false); await loadFanRequests(userId); return; }
+    }
+    await loadFanRequests(userId);
+    await loadData(userId);
+    setSaving(false);
+    setMessage(approve ? "Fan request approved." : "Fan request declined.");
+  }
+
+  async function setAccountPrivacy(nextPrivate: boolean) {
+    setSaving(true);
+    const { error } = await supabase.from("profiles").update({ is_private: nextPrivate }).eq("id", userId);
+    if (error) setMessage("Could not update account privacy: " + error.message);
+    else {
+      setIsPrivate(nextPrivate);
+      setProfile(current => current ? { ...current, is_private: nextPrivate } : current);
+      setMessage(nextPrivate ? "Your account is now private. Only approved Fans can see your posts." : "Your account is now public.");
+    }
+    setSaving(false);
   }
 
   async function submitComment(postId: string) {
@@ -1236,6 +1289,7 @@ export default function HomePage() {
               "Communities",
               "Messages",
               "Activity",
+              "Settings",
             ].map((item) => (
               <button
                 key={item}
@@ -1253,6 +1307,7 @@ export default function HomePage() {
                 {item === "Communities" && "◇ "}
                 {item === "Messages" && "✉ "}
                 {item === "Activity" && "◉ "}
+                {item === "Settings" && "⚙ "}
                 {item}{item === "Activity" && activityItems.some((entry) => !entry.read_at) ? ` · ${activityItems.filter((entry) => !entry.read_at).length}` : ""}{item === "Messages" && Object.values(unreadByConversation).reduce((sum, count) => sum + count, 0) > 0 ? ` · ${Object.values(unreadByConversation).reduce((sum, count) => sum + count, 0)}` : ""}
               </button>
             ))}
@@ -1507,6 +1562,38 @@ export default function HomePage() {
             </div>
           )}
 
+
+          {section === "Settings" && (
+            <div className="space-y-6">
+              <section className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
+                <h2 className="text-2xl font-bold">Account settings</h2>
+                <p className="mt-2 text-sm text-gray-400">Choose who can see your posts and interact with your profile.</p>
+                <div className="mt-6 flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#080d19] p-4">
+                  <div>
+                    <p className="font-semibold">{isPrivate ? "Private account" : "Public account"}</p>
+                    <p className="mt-1 max-w-xl text-sm text-gray-400">{isPrivate ? "Only people you approve as Fans can view your posts. New people must request to become a Fan." : "Anyone signed in can view your posts and become your Fan."}</p>
+                  </div>
+                  <button type="button" role="switch" aria-checked={isPrivate} disabled={saving} onClick={() => setAccountPrivacy(!isPrivate)} className={"relative h-8 w-14 shrink-0 rounded-full transition " + (isPrivate ? "bg-blue-600" : "bg-gray-600") + " disabled:opacity-50"}>
+                    <span className={"absolute top-1 h-6 w-6 rounded-full bg-white transition " + (isPrivate ? "left-7" : "left-1")} />
+                  </button>
+                </div>
+                <p className="mt-3 text-xs text-gray-500">Existing Fans keep access until you remove them. Switching back to public makes your posts visible to everyone.</p>
+              </section>
+              <section className="rounded-2xl border border-white/10 bg-[#111a2b] p-6">
+                <div className="flex items-center justify-between gap-3">
+                  <div><h3 className="text-xl font-bold">Fan requests</h3><p className="mt-1 text-sm text-gray-400">Approve or decline people who want to see your private posts.</p></div>
+                  <button onClick={() => loadFanRequests(userId)} className="rounded-lg border border-white/10 px-3 py-2 text-sm hover:bg-white/5">Refresh</button>
+                </div>
+                {incomingFanRequests.length === 0 ? <p className="mt-5 rounded-xl bg-[#080d19] p-5 text-center text-sm text-gray-400">No pending Fan requests.</p> :
+                  <div className="mt-4 space-y-3">{incomingFanRequests.map(request => (
+                    <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#080d19] p-3">
+                      <div><p className="font-semibold">{request.requester?.display_name || "RAPTER user"}</p><p className="text-xs text-gray-500">{request.requester?.username ? "@" + request.requester.username : "Wants to become your Fan"}</p></div>
+                      <div className="flex gap-2"><button disabled={saving} onClick={() => respondToFanRequest(request, true)} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold disabled:opacity-50">Approve</button><button disabled={saving} onClick={() => respondToFanRequest(request, false)} className="rounded-lg border border-white/15 px-3 py-2 text-sm disabled:opacity-50">Decline</button></div>
+                    </div>
+                  ))}</div>}
+              </section>
+            </div>
+          )}
           {section === "Activity" && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
