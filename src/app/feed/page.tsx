@@ -659,6 +659,43 @@ export default function HomePage() {
     }
   }
 
+  async function openFanList(personId: string, kind: "fans" | "fanOf") {
+    setFanList([]);
+    setFanListTitle(kind === "fans" ? "Fans" : "Fan of");
+    setFanListLoading(true);
+    setMessage("");
+
+    try {
+      const column = kind === "fans" ? "creator_id" : "fan_id";
+      const idColumn = kind === "fans" ? "fan_id" : "creator_id";
+      const { data: relationships, error: relationshipError } = await supabase
+        .from("fans")
+        .select(idColumn)
+        .eq(column, personId);
+
+      if (relationshipError) throw relationshipError;
+
+      const ids = [...new Set((relationships ?? []).map((row) => row[idColumn]))];
+      if (ids.length === 0) {
+        setFanList([]);
+        return;
+      }
+
+      const { data: people, error: peopleError } = await supabase
+        .from("profiles")
+        .select("id, display_name, username, bio, avatar_path")
+        .in("id", ids);
+
+      if (peopleError) throw peopleError;
+      const withAvatars = await addAvatarUrls((people ?? []) as Profile[]);
+      setFanList(withAvatars);
+    } catch (error) {
+      setMessage("Could not load this list: " + (error instanceof Error ? error.message : "Please try again."));
+    } finally {
+      setFanListLoading(false);
+    }
+  }
+
   async function toggleFan(creatorId: string) {
     if (creatorId === userId || fanLoading.includes(creatorId)) return;
 
@@ -939,18 +976,22 @@ export default function HomePage() {
               />
 
               <div className="mb-5 flex flex-wrap gap-5 border-y border-white/10 py-4 text-sm text-gray-400">
-                <span>
-                  <strong className="text-white">
-                    {fanStats[userId]?.fans ?? 0}
-                  </strong>{" "}
+                <button
+                  type="button"
+                  onClick={() => openFanList(userId, "fans")}
+                  className="text-left transition hover:text-blue-300"
+                >
+                  <strong className="text-white">{fanStats[userId]?.fans ?? 0}</strong>{" "}
                   Fans
-                </span>
-                <span>
-                  <strong className="text-white">
-                    {fanStats[userId]?.fanOf ?? 0}
-                  </strong>{" "}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openFanList(userId, "fanOf")}
+                  className="text-left transition hover:text-blue-300"
+                >
+                  <strong className="text-white">{fanStats[userId]?.fanOf ?? 0}</strong>{" "}
                   Fan of
-                </span>
+                </button>
               </div>
 
               <button
@@ -1005,18 +1046,22 @@ export default function HomePage() {
                     </strong>{" "}
                     Posts
                   </span>
-                  <span>
-                    <strong className="text-white">
-                      {fanStats[publicProfile.id]?.fans ?? 0}
-                    </strong>{" "}
+                  <button
+                    type="button"
+                    onClick={() => openFanList(publicProfile.id, "fans")}
+                    className="text-left transition hover:text-blue-300"
+                  >
+                    <strong className="text-white">{fanStats[publicProfile.id]?.fans ?? 0}</strong>{" "}
                     Fans
-                  </span>
-                  <span>
-                    <strong className="text-white">
-                      {fanStats[publicProfile.id]?.fanOf ?? 0}
-                    </strong>{" "}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openFanList(publicProfile.id, "fanOf")}
+                    className="text-left transition hover:text-blue-300"
+                  >
+                    <strong className="text-white">{fanStats[publicProfile.id]?.fanOf ?? 0}</strong>{" "}
                     Fan of
-                  </span>
+                  </button>
                 </div>
 
                 {publicProfile.id !== userId && (
@@ -1734,6 +1779,76 @@ export default function HomePage() {
           </div>
         );
       })()}
+      {fanListTitle && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4"
+          onClick={() => {
+            setFanListTitle("");
+            setFanList([]);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={fanListTitle}
+            onClick={(event) => event.stopPropagation()}
+            className="flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b] shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 p-5">
+              <h3 className="text-xl font-bold">{fanListTitle}</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setFanListTitle("");
+                  setFanList([]);
+                }}
+                aria-label="Close list"
+                className="rounded-lg px-3 py-1 text-xl text-gray-400 hover:bg-white/10 hover:text-white"
+              >
+                ×
+              </button>
+            </div>
+            <div className="overflow-y-auto p-3">
+              {fanListLoading ? (
+                <p className="p-8 text-center text-sm text-gray-400">Loading...</p>
+              ) : fanList.length === 0 ? (
+                <p className="p-8 text-center text-sm text-gray-400">No {fanListTitle.toLowerCase()} yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {fanList.map((person) => (
+                    <button
+                      key={person.id}
+                      type="button"
+                      onClick={() => {
+                        setFanListTitle("");
+                        setFanList([]);
+                        openPublicProfile(person);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-white/5"
+                    >
+                      {person.avatar_url ? (
+                        <img src={person.avatar_url} alt="" className="h-11 w-11 rounded-full object-cover" />
+                      ) : (
+                        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-300">
+                          {(person.display_name || person.username || "R").charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold text-white">
+                          {person.display_name || "RAPTER user"}
+                        </span>
+                        <span className="block truncate text-xs text-gray-400">
+                          {person.username ? `@${person.username}` : "RAPTER member"}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
