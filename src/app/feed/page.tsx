@@ -1683,6 +1683,8 @@ export default function HomePage() {
                 {visiblePosts.map((post) => (
                   <article
                     key={post.id}
+                    onMouseEnter={() => recordPostView(post.id)}
+                    onTouchStart={() => recordPostView(post.id)}
                     className="rounded-2xl border border-white/10 bg-[#111a2b] p-5"
                   >
                     <div className="flex items-center gap-3">
@@ -1767,6 +1769,7 @@ export default function HomePage() {
                         ◯ {(post.comments ?? []).length}{" "}
                         {(post.comments ?? []).length === 1 ? "Comment" : "Comments"}
                       </button>
+                      {post.user_id === userId && <span className="ml-auto">◉ {post.view_count ?? 0} views</span>}
                     </div>
                   </article>
                 ))}
