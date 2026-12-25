@@ -169,6 +169,21 @@ export default function HomePage() {
   }
 
   const loadData = useCallback(async (uid: string) => {
+    // Ensure PostgREST requests carry the signed-in user's JWT, not the anon key role.
+    let { data: sessionData } = await supabase.auth.getSession();
+    let activeSession = sessionData.session;
+
+    if (!activeSession || activeSession.user.id !== uid) {
+      const refreshed = await supabase.auth.refreshSession();
+      activeSession = refreshed.data.session;
+    }
+
+    if (!activeSession || activeSession.user.id !== uid) {
+      setMessage("Your login session is not available. Please sign in again.");
+      router.replace("/login");
+      return;
+    }
+
     const { data: profileData, error: profileError } = await supabase
       .from("profiles")
       .select("*")
