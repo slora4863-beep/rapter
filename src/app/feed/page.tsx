@@ -36,6 +36,8 @@ type Post = {
   comments?: Comment[];
 };
 
+type Conversation = { id:string; user_one:string; user_two:string; created_at:string; last_message_at:string; otherProfile?:Profile };
+type DirectMessage = { id:string; conversation_id:string; sender_id:string; message_type:"text"|"post"; content:string|null; shared_post_id:string|null; created_at:string; read_at:string|null };
 type FanRow = {
   fan_id: string;
   creator_id: string;
@@ -121,6 +123,12 @@ export default function HomePage() {
   const [communityDescription, setCommunityDescription] = useState("");
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communitiesLoading, setCommunitiesLoading] = useState(false);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState("");
+  const [conversationMessages, setConversationMessages] = useState<DirectMessage[]>([]);
+  const [dmDraft, setDmDraft] = useState("");
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [sendingMessage, setSendingMessage] = useState(false);
 
   function openPublicProfile(person: Profile) {
     setPublicProfile(person);
@@ -354,11 +362,54 @@ export default function HomePage() {
       setEmail(data.user.email ?? "");
       await loadData(data.user.id);
       await loadCommunities();
+      await loadConversations(data.user.id);
       setLoading(false);
     }
 
     initialize();
   }, [router, loadData, loadCommunities]);
+
+  async function loadConversations(uid:string) {
+    setMessagesLoading(true);
+    const {data,error}=await supabase.from("conversations").select("id,user_one,user_two,created_at,last_message_at").order("last_message_at",{ascending:false});
+    if(error){setMessage("Could not load messages: "+error.message);setConversations([]);setMessagesLoading(false);return;}
+    const rows=(data??[]) as Conversation[];
+    const ids=[...new Set(rows.map(r=>r.user_one===uid?r.user_two:r.user_one))];
+    let people:Profile[]=[];
+    if(ids.length){const p=await supabase.from("profiles").select("id,display_name,username,bio,avatar_path").in("id",ids);if(p.error)setMessage("Could not load message contacts: "+p.error.message);else people=await addAvatarUrls((p.data??[]) as Profile[]);}
+    setConversations(rows.map(r=>({...r,otherProfile:people.find(p=>p.id===(r.user_one===uid?r.user_two:r.user_one))})));
+    setMessagesLoading(false);
+  }
+
+  async function openConversation(conversation:Conversation) {
+    setActiveConversationId(conversation.id);setSection("Messages");setMessagesLoading(true);
+    const {data,error}=await supabase.from("messages").select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").eq("conversation_id",conversation.id).order("created_at",{ascending:true});
+    if(error){setMessage("Could not open conversation: "+error.message);setConversationMessages([]);}else setConversationMessages((data??[]) as DirectMessage[]);
+    setMessagesLoading(false);
+  }
+
+  async function startConversation(person:Profile) {
+    if(person.id===userId)return;
+    setMessage("");setMessagesLoading(true);
+    try{
+      const lookup=await supabase.from("conversations").select("id,user_one,user_two,created_at,last_message_at").or(`and(user_one.eq.${userId},user_two.eq.${person.id}),and(user_one.eq.${person.id},user_two.eq.${userId})`);
+      if(lookup.error)throw lookup.error;
+      let row=(lookup.data??[])[0] as Conversation|undefined;
+      if(!row){const created=await supabase.from("conversations").insert({user_one:userId,user_two:person.id}).select("id,user_one,user_two,created_at,last_message_at").single();if(created.error)throw created.error;row=created.data as Conversation;}
+      const selected={...row,otherProfile:person};
+      setConversations(old=>[selected,...old.filter(x=>x.id!==selected.id)]);
+      await openConversation(selected);
+    }catch(error){setMessage("Could not start a conversation. Messaging is available only between mutual fans. "+(error instanceof Error?error.message:"Please try again."));setMessagesLoading(false);}
+  }
+
+  async function sendDirectMessage() {
+    const content=dmDraft.trim();if(!content||!activeConversationId||sendingMessage)return;
+    setSendingMessage(true);setMessage("");
+    const {data,error}=await supabase.from("messages").insert({conversation_id:activeConversationId,sender_id:userId,message_type:"text",content}).select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").single();
+    if(error)setMessage("Message could not be sent: "+error.message);
+    else{setConversationMessages(old=>[...old,data as DirectMessage]);setDmDraft("");await loadConversations(userId);}
+    setSendingMessage(false);
+  }
 
   async function handleLogout() {
     await supabase.auth.signOut();
@@ -886,6 +937,7 @@ export default function HomePage() {
               "Profile",
               "History",
               "Communities",
+              "Messages",
             ].map((item) => (
               <button
                 key={item}
@@ -901,6 +953,7 @@ export default function HomePage() {
                 {item === "Profile" && "◉ "}
                 {item === "History" && "↺ "}
                 {item === "Communities" && "◇ "}
+                {item === "Messages" && "✉ "}
                 {item}
               </button>
             ))}
@@ -1065,7 +1118,9 @@ export default function HomePage() {
                 </div>
 
                 {publicProfile.id !== userId && (
-                  <button
+                  <div className="mt-5 flex flex-wrap gap-3">
+                    <button onClick={() => startConversation(publicProfile)} className="rounded-xl border border-blue-500/40 bg-blue-500/10 px-5 py-3 text-sm font-semibold text-blue-300 hover:bg-blue-500/20">✉ Message</button>
+                    <button
                     onClick={() => toggleFan(publicProfile.id)}
                     disabled={fanLoading.includes(publicProfile.id)}
                     className={`mt-5 rounded-xl px-6 py-3 text-sm font-semibold transition disabled:opacity-50 ${
@@ -1080,6 +1135,9 @@ export default function HomePage() {
                         ? "You're a Fan · Remove Fan"
                         : "＋ Become a Fan"}
                   </button>
+                )}
+
+                  </div>
                 )}
 
                 {publicProfile.id === userId && (
@@ -1116,6 +1174,23 @@ export default function HomePage() {
                     No posts yet.
                   </p>
                 )}
+              </div>
+            </div>
+          )}
+
+          {section === "Messages" && (
+            <div className="space-y-5">
+              <div className="flex items-center justify-between gap-3"><div><h2 className="text-3xl font-bold">Messages</h2><p className="mt-1 text-sm text-gray-400">Private chats between mutual fans.</p></div><button onClick={()=>loadConversations(userId)} className="rounded-lg border border-white/15 px-4 py-2 text-sm">Refresh</button></div>
+              <div className="grid min-h-[520px] gap-4 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.6fr)]">
+                <aside className="rounded-2xl border border-white/10 bg-[#111a2b] p-3"><h3 className="px-2 py-2 font-semibold">Conversations</h3>
+                  {messagesLoading&&conversations.length===0?<p className="p-4 text-sm text-gray-400">Loading...</p>:conversations.length===0?<p className="p-4 text-sm text-gray-400">No chats yet. Open someone's profile and press Message. You must both be Fans of each other.</p>:conversations.map(chat=><button key={chat.id} onClick={()=>openConversation(chat)} className={`flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-white/5 ${activeConversationId===chat.id?"bg-blue-600/15":""}`}>{chat.otherProfile?.avatar_url?<img src={chat.otherProfile.avatar_url} alt="" className="h-10 w-10 rounded-full object-cover"/>:<span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}<span className="truncate text-sm font-semibold">{chat.otherProfile?.display_name||chat.otherProfile?.username||"RAPTER user"}</span></button>)}
+                </aside>
+                <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b]">
+                  {activeConversationId?<><header className="border-b border-white/10 px-5 py-4 font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</header>
+                    <div className="flex-1 space-y-3 overflow-y-auto p-4">{messagesLoading?<p className="py-8 text-center text-sm text-gray-400">Loading messages...</p>:conversationMessages.length===0?<p className="py-12 text-center text-sm text-gray-400">Say hello to start the conversation.</p>:conversationMessages.map(item=><div key={item.id} className={`flex ${item.sender_id===userId?"justify-end":"justify-start"}`}><div className={`max-w-[85%] rounded-2xl px-4 py-3 ${item.sender_id===userId?"bg-blue-600 text-white":"bg-[#080d19] text-gray-200"}`}><p className="whitespace-pre-wrap break-words text-sm leading-6">{item.content||"Shared a post"}</p><p className="mt-1 text-right text-[10px] opacity-60">{formatDate(item.created_at)}</p></div></div>)}</div>
+                    <form onSubmit={e=>{e.preventDefault();sendDirectMessage();}} className="flex gap-2 border-t border-white/10 p-4"><input value={dmDraft} onChange={e=>setDmDraft(e.target.value.slice(0,2000))} maxLength={2000} placeholder="Write a message..." className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#080d19] px-4 py-3 text-sm outline-none focus:border-blue-500"/><button type="submit" disabled={sendingMessage||!dmDraft.trim()} className="rounded-xl bg-blue-600 px-5 text-sm font-semibold disabled:opacity-50">{sendingMessage?"Sending...":"Send"}</button></form>
+                  </>:<div className="flex flex-1 flex-col items-center justify-center p-8 text-center"><span className="text-4xl">✉</span><h3 className="mt-4 text-lg font-semibold">Your messages</h3><p className="mt-2 text-sm text-gray-400">Choose a conversation or visit a profile and press Message.</p></div>}
+                </section>
               </div>
             </div>
           )}
