@@ -1135,8 +1135,6 @@ export default function HomePage() {
                         ? "You're a Fan · Remove Fan"
                         : "＋ Become a Fan"}
                   </button>
-                )}
-
                   </div>
                 )}
 
