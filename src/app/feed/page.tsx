@@ -1516,7 +1516,9 @@ export default function HomePage() {
                       ? "Please wait..."
                       : fanOfIds.includes(publicProfile.id)
                         ? "You're a Fan · Remove Fan"
-                        : "＋ Become a Fan"}
+                        : publicProfile.is_private
+                          ? outgoingFanRequestIds.includes(publicProfile.id) ? "Request sent · Cancel" : "Request to become a Fan"
+                          : "＋ Become a Fan"}
                   </button>
                   </div>
                 )}
