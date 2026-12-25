@@ -1,8 +1,3 @@
-import { redirect } from "next/navigation";
-
-export default function Home() {
-  redirect("/login");
-}
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
