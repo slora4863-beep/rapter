@@ -1195,9 +1195,24 @@ export default function HomePage() {
     setMessage("");
 
     try {
+      // Verify the active Supabase session immediately before writing.
+      // This prevents a stale UI userId from being used with an anonymous request.
+      let { data: sessionData } = await supabase.auth.getSession();
+      let activeSession = sessionData.session;
+
+      if (!activeSession) {
+        const refreshed = await supabase.auth.refreshSession();
+        activeSession = refreshed.data.session;
+      }
+
+      if (!activeSession?.user) {
+        router.replace("/login");
+        throw new Error("Your login session has expired. Please sign in again.");
+      }
+
       const { error } = await supabase.from("comments").insert({
         post_id: postId,
-        user_id: userId,
+        user_id: activeSession.user.id,
         content,
       });
 
