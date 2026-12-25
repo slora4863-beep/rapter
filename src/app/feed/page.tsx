@@ -309,7 +309,7 @@ export default function HomePage() {
       if (commentAuthorIds.length > 0) {
         const { data: commentAuthorData } = await supabase
           .from("profiles")
-          .select("id, display_name, username, bio, avatar_path")
+          .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
           .in("id", commentAuthorIds);
 
         commentProfiles = await addAvatarUrls(
@@ -427,7 +427,7 @@ export default function HomePage() {
     const rows=(data??[]) as Conversation[];
     const ids=[...new Set(rows.map(r=>r.user_one===uid?r.user_two:r.user_one))];
     let people:Profile[]=[];
-    if(ids.length){const p=await supabase.from("profiles").select("id,display_name,username,bio,avatar_path").in("id",ids);if(p.error)setMessage("Could not load message contacts: "+p.error.message);else people=await addAvatarUrls((p.data??[]) as Profile[]);}
+    if(ids.length){const p=await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id").in("id",ids);if(p.error)setMessage("Could not load message contacts: "+p.error.message);else people=await addAvatarUrls((p.data??[]) as Profile[]);}
     setConversations(rows.map(r=>({...r,otherProfile:people.find(p=>p.id===(r.user_one===uid?r.user_two:r.user_one))})));
     setMessagesLoading(false);
   }
@@ -485,7 +485,7 @@ export default function HomePage() {
     if (actorIds.length) {
       const result = await supabase
         .from("profiles")
-        .select("id,display_name,username,bio,avatar_path")
+        .select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id")
         .in("id", actorIds);
       if (!result.error) actors = await addAvatarUrls((result.data ?? []) as Profile[]);
     }
@@ -978,7 +978,7 @@ export default function HomePage() {
 
       const { data: people, error: peopleError } = await supabase
         .from("profiles")
-        .select("id, display_name, username, bio, avatar_path")
+        .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
         .in("id", ids);
 
       if (peopleError) throw peopleError;
