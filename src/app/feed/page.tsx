@@ -1242,11 +1242,25 @@ export default function HomePage() {
     setMessage("");
 
     try {
+      // Confirm the signed-in session before attempting an owner-only delete.
+      let { data: sessionData } = await supabase.auth.getSession();
+      let activeSession = sessionData.session;
+
+      if (!activeSession) {
+        const refreshed = await supabase.auth.refreshSession();
+        activeSession = refreshed.data.session;
+      }
+
+      if (!activeSession?.user) {
+        router.replace("/login");
+        throw new Error("Your login session has expired. Please sign in again.");
+      }
+
       const { error } = await supabase
         .from("comments")
         .delete()
         .eq("id", commentId)
-        .eq("user_id", userId);
+        .eq("user_id", activeSession.user.id);
 
       if (error) throw error;
 
@@ -1263,9 +1277,11 @@ export default function HomePage() {
         )
       );
     } catch (error) {
-      const details =
-        error instanceof Error ? error.message : "Please try again.";
-      setMessage("Could not delete comment: " + details);
+      console.error("Could not delete comment:", error);
+      const info = error as { message?: string; details?: string; hint?: string; code?: string };
+      const details = [info?.message, info?.details, info?.hint, info?.code ? `Code: ${info.code}` : null]
+        .filter(Boolean).join(" — ");
+      setMessage("Could not delete comment: " + (details || "Please try again."));
     } finally {
       setDeletingComment((current) =>
         current.filter((id) => id !== commentId)
