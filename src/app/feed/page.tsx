@@ -124,6 +124,7 @@ export default function HomePage() {
   const [fanLoading, setFanLoading] = useState<string[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [communityMemberIds, setCommunityMemberIds] = useState<string[]>([]);
+  const [communityRoleById, setCommunityRoleById] = useState<Record<string, string>>({});
   const [selectedCommunity, setSelectedCommunity] = useState<Community | null>(null);
   const [communityName, setCommunityName] = useState("");
   const [communityDescription, setCommunityDescription] = useState("");
@@ -225,7 +226,7 @@ export default function HomePage() {
     if (authorIds.length > 0) {
       const { data: authorData } = await supabase
         .from("profiles")
-        .select("id, display_name, username, bio, avatar_path")
+        .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id")
         .in("id", authorIds);
 
       profiles = await addAvatarUrls((authorData ?? []) as Profile[]);
@@ -338,13 +339,14 @@ export default function HomePage() {
     const [{ data: communityRows, error: communityError }, { data: memberRows, error: memberError }] =
       await Promise.all([
         supabase.from("communities").select("*").order("created_at", { ascending: false }),
-        supabase.from("community_members").select("community_id, user_id"),
+        supabase.from("community_members").select("community_id, user_id, role"),
       ]);
 
     if (communityError || memberError) {
       setMessage("Could not load communities: " + (communityError?.message || memberError?.message));
       setCommunities([]);
       setCommunityMemberIds([]);
+      setCommunityRoleById({});
       setCommunitiesLoading(false);
       return;
     }
@@ -358,6 +360,7 @@ export default function HomePage() {
     setCommunityMemberIds(
       memberships.filter((row) => row.user_id === userId).map((row) => row.community_id)
     );
+    setCommunityRoleById(Object.fromEntries(memberships.filter(row => row.user_id === userId).map(row => [row.community_id, row.role])));
     setCommunities(
       (communityRows ?? []).map((community) => ({
         ...community,
@@ -1932,7 +1935,8 @@ export default function HomePage() {
                       </div>
                       <div className="mb-7 space-y-4">
                         {discussionsLoading ? <p className="py-6 text-center text-sm text-gray-400">Loading discussions...</p> : communityDiscussions.length === 0 ? <p className="rounded-xl border border-white/10 p-6 text-center text-sm text-gray-400">No discussions yet. Start the first one.</p> : communityDiscussions.map(discussion => {
-                          const canModerate = selectedCommunity.created_by === userId || communities.find(c => c.id === selectedCommunity.id)?.created_by === userId;
+                          const role = communityRoleById[selectedCommunity.id];
+                          const canModerate = selectedCommunity.created_by === userId || role === "owner" || role === "moderator";
                           return <article key={discussion.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
                             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                               {discussion.is_announcement && <span className="rounded-full bg-amber-500/15 px-2 py-1 text-amber-300">Announcement</span>}
