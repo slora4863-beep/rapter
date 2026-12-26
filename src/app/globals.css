@@ -24,3 +24,44 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* RAPTER compact post/discussion galleries */
+@media (min-width: 640px) {
+  main.min-h-screen section.min-w-0 div.space-y-5:has(> article),
+  main.min-h-screen section.min-w-0 div.space-y-4:has(> article) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+}
+
+@media (min-width: 1280px) {
+  main.min-h-screen section.min-w-0 div.space-y-5:has(> article),
+  main.min-h-screen section.min-w-0 div.space-y-4:has(> article) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+  }
+}
+
+main.min-h-screen section.min-w-0 div.space-y-5:has(> article) > article,
+main.min-h-screen section.min-w-0 div.space-y-4:has(> article) > article {
+  min-width: 0;
+  margin-top: 0 !important;
+  padding: 0.85rem;
+}
+
+main.min-h-screen section.min-w-0 div.space-y-5:has(> article) > article img,
+main.min-h-screen section.min-w-0 div.space-y-4:has(> article) > article img {
+  aspect-ratio: 1 / 1;
+  max-height: none;
+  object-fit: cover;
+}
+
+@media (max-width: 639px) {
+  main.min-h-screen section.min-w-0 div.space-y-5:has(> article),
+  main.min-h-screen section.min-w-0 div.space-y-4:has(> article) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.85rem;
+  }
+}
