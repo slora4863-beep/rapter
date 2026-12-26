@@ -90,3 +90,55 @@ main.min-h-screen section.min-w-0 div.space-y-4:has(> article) > article img {
     padding: 0.75rem;
   }
 }
+
+
+/* Desktop feed cards: square frames with actions kept visible at the bottom. */
+@media (min-width: 1280px) {
+  .rapter-feed-post {
+    aspect-ratio: 1 / 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    gap: 0.65rem;
+    padding: 0.9rem !important;
+  }
+
+  .rapter-feed-post > div:first-child {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .rapter-feed-post > p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    flex: 0 0 auto;
+    margin-top: 0 !important;
+    line-height: 1.45rem;
+  }
+
+  .rapter-feed-post > img {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    max-height: none !important;
+    margin-top: 0 !important;
+    object-fit: cover;
+  }
+
+  .rapter-feed-post > div:has(> audio) {
+    flex: 0 0 auto;
+    margin-top: 0 !important;
+    padding: 0.55rem;
+  }
+
+  .rapter-feed-post > div:last-child {
+    flex: 0 0 auto;
+    margin-top: auto !important;
+    padding-top: 0.55rem;
+    gap: 0.8rem;
+    flex-wrap: wrap;
+  }
+}
