@@ -1504,6 +1504,7 @@ export default function HomePage() {
                 {item === "Home" && "⌂ "}
                 {item === "Create Post" && "＋ "}
                 {item === "Search Users" && "⌕ "}
+                {item === "Trending Posts" && "↗ "}
                 {item === "Profile" && "◉ "}
                 {item === "History" && "↺ "}
                 {item === "Communities" && "◇ "}
