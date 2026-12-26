@@ -162,6 +162,35 @@ export default function HomePage() {
   const [activityLoading, setActivityLoading] = useState(false);
   const [unreadByConversation, setUnreadByConversation] = useState<Record<string, number>>({});
 
+  const discoverPosts = useMemo(() => {
+    if (posts.length <= 12) return posts;
+
+    // Shuffle once when posts change, prioritizing different creators.
+    const shuffled = [...posts];
+    for (let index = shuffled.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(Math.random() * (index + 1));
+      [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+    }
+
+    const selected: Post[] = [];
+    const seenAuthors = new Set<string>();
+    for (const post of shuffled) {
+      if (!seenAuthors.has(post.user_id)) {
+        selected.push(post);
+        seenAuthors.add(post.user_id);
+      }
+      if (selected.length === 12) break;
+    }
+    if (selected.length < 12) {
+      for (const post of shuffled) {
+        if (!selected.some((item) => item.id === post.id)) selected.push(post);
+        if (selected.length === 12) break;
+      }
+    }
+    return selected;
+  }, [posts]);
+
+
   function openPublicProfile(person: Profile) {
     setPublicProfile(person);
     setOpenCommentsPostId(null);
@@ -403,26 +432,40 @@ export default function HomePage() {
   }, [userId]);
 
   useEffect(() => {
+    let cancelled = false;
+
     async function initialize() {
-      const { data, error } = await supabase.auth.getUser();
+      try {
+        const { data, error } = await supabase.auth.getUser();
 
-      if (error || !data.user) {
-        router.replace("/login");
-        return;
+        if (error || !data.user) {
+          router.replace("/login");
+          return;
+        }
+
+        if (cancelled) return;
+        setUserId(data.user.id);
+        setEmail(data.user.email ?? "");
+        await loadData(data.user.id);
+        if (cancelled) return;
+        await loadCommunities();
+        await loadConversations(data.user.id);
+        await loadActivity(data.user.id);
+        await loadFanRequests(data.user.id);
+        await refreshUnreadMessages(data.user.id);
+      } catch (error) {
+        console.error("RAPTER initialization failed:", error);
+        if (!cancelled) {
+          const details = error instanceof Error ? error.message : "Please refresh and try again.";
+          setMessage("RAPTER could not load some data: " + details);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      setUserId(data.user.id);
-      setEmail(data.user.email ?? "");
-      await loadData(data.user.id);
-      await loadCommunities();
-      await loadConversations(data.user.id);
-      await loadActivity(data.user.id);
-      await loadFanRequests(data.user.id);
-      await refreshUnreadMessages(data.user.id);
-      setLoading(false);
     }
 
-    initialize();
+    void initialize();
+    return () => { cancelled = true; };
   }, [router, loadData, loadCommunities]);
 
   useEffect(() => {
@@ -1393,34 +1436,6 @@ export default function HomePage() {
 
   if (!userId) return null;
 
-  const discoverPosts = useMemo(() => {
-    if (posts.length <= 12) return posts;
-
-    // Shuffle once when posts change, prioritizing different creators.
-    const shuffled = [...posts];
-    for (let index = shuffled.length - 1; index > 0; index -= 1) {
-      const swapIndex = Math.floor(Math.random() * (index + 1));
-      [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
-    }
-
-    const selected: Post[] = [];
-    const seenAuthors = new Set<string>();
-    for (const post of shuffled) {
-      if (!seenAuthors.has(post.user_id)) {
-        selected.push(post);
-        seenAuthors.add(post.user_id);
-      }
-      if (selected.length === 12) break;
-    }
-    if (selected.length < 12) {
-      for (const post of shuffled) {
-        if (!selected.some((item) => item.id === post.id)) selected.push(post);
-        if (selected.length === 12) break;
-      }
-    }
-    return selected;
-  }, [posts]);
-
   const trendingPosts = [...posts].sort((a, b) => {
     const score = (post: Post) => (post.like_count ?? 0) * 3 + (post.comments ?? []).length * 4 + (post.view_count ?? 0) * 0.15;
     return score(b) - score(a);
@@ -1440,7 +1455,7 @@ export default function HomePage() {
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#080d19]/95 px-4 py-4 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
           <button
-            onClick={() => setSection("Home")}
+            onClick={() => { setMessage(""); setSection("Home"); }}
             className="text-2xl font-black tracking-[0.2em] text-blue-400"
           >
             RAPTER
@@ -1494,7 +1509,7 @@ export default function HomePage() {
             ].map((item) => (
               <button
                 key={item}
-                onClick={() => setSection(item)}
+                onClick={() => { setMessage(""); setSection(item); }}
                 className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium lg:w-full ${
                   section === item
                     ? "bg-blue-600/20 text-blue-400"
