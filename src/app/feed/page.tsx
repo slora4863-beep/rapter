@@ -1045,49 +1045,76 @@ export default function HomePage() {
 
   async function searchUsers() {
     const term = searchText.trim();
-
     if (!term) {
       setSearchResults([]);
+      setCommunitySearchResults([]);
+      setMessage("Enter a name or username to search.");
       return;
     }
 
     setSearching(true);
     setMessage("");
 
-    const safeTerm = term.replace(/[,%()]/g, " ").trim();
+    try {
+      // Keep people and community searches independent. A community permission
+      // issue must never prevent people from appearing in the results.
+      const safeTerm = term.replace(/[,%()]/g, " ").trim();
+      const pattern = `%${safeTerm}%`;
 
-    const pattern = `%${safeTerm}%`;
-    const [{ data: people, error: peopleError }, { data: spaces, error: spacesError }] =
-      await Promise.all([
+      const [displayNameResult, usernameResult, communityResult] = await Promise.all([
         supabase
           .from("profiles")
           .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id, is_private")
-          .or(`display_name.ilike.${pattern},username.ilike.${pattern}`)
+          .ilike("display_name", pattern)
+          .limit(100),
+        supabase
+          .from("profiles")
+          .select("id, display_name, username, bio, avatar_path, cover_image_path, profile_theme, website_url, featured_post_id, is_private")
+          .ilike("username", pattern)
           .limit(100),
         supabase
           .from("communities")
           .select("id, name, slug, description, created_by, created_at")
-          .or(`name.ilike.${pattern},slug.ilike.${pattern}`)
+          .ilike("name", pattern)
           .order("created_at", { ascending: false })
           .limit(100),
       ]);
 
-    if (peopleError || spacesError) {
-      setMessage("Search failed: " + (peopleError?.message || spacesError?.message));
+      const profileRows = new Map<string, Profile>();
+      for (const person of [...(displayNameResult.data ?? []), ...(usernameResult.data ?? [])]) {
+        profileRows.set(person.id, person as Profile);
+      }
+
+      if (displayNameResult.error && usernameResult.error) {
+        throw new Error("People search failed: " + displayNameResult.error.message);
+      }
+
+      const peopleWithAvatars = await addAvatarUrls([...profileRows.values()]);
+      setSearchResults(peopleWithAvatars);
+
+      if (communityResult.error) {
+        setCommunitySearchResults([]);
+        setMessage("People search worked, but community search is unavailable: " + communityResult.error.message);
+      } else {
+        setCommunitySearchResults(
+          (communityResult.data ?? []).map((space) => ({
+            ...(space as Omit<Community, "member_count">),
+            member_count: communities.find((item) => item.id === space.id)?.member_count ?? 0,
+          }))
+        );
+      }
+
+      if (displayNameResult.error || usernameResult.error) {
+        setMessage("Some people results may be missing. Try a more specific search.");
+      }
+    } catch (error) {
+      const details = error instanceof Error ? error.message : String(error);
+      setMessage("Search failed: " + details);
       setSearchResults([]);
       setCommunitySearchResults([]);
-    } else {
-      const peopleWithAvatars = await addAvatarUrls((people ?? []) as Profile[]);
-      setSearchResults(peopleWithAvatars);
-      setCommunitySearchResults(
-        (spaces ?? []).map((space) => ({
-          ...(space as Omit<Community, "member_count">),
-          member_count: communities.find((item) => item.id === space.id)?.member_count ?? 0,
-        }))
-      );
+    } finally {
+      setSearching(false);
     }
-
-    setSearching(false);
   }
 
   async function deletePost(postId: string) {
