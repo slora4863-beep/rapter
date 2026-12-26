@@ -155,6 +155,8 @@ export default function HomePage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState("");
   const [conversationMessages, setConversationMessages] = useState<DirectMessage[]>([]);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<string[]>([]);
+  const [deletingSelectedMessages, setDeletingSelectedMessages] = useState(false);
   const [dmDraft, setDmDraft] = useState("");
   const [sharePostTargetId, setSharePostTargetId] = useState<string | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(false);
@@ -562,13 +564,16 @@ export default function HomePage() {
   }
 
   async function openConversation(conversation:Conversation) {
-    setActiveConversationId(conversation.id);setSection("Messages");setMessagesLoading(true);
+    setActiveConversationId(conversation.id);setSelectedMessageIds([]);setSection("Messages");setMessagesLoading(true);
     try {
       const {data,error}=await supabase.from("messages")
         .select("id,conversation_id,sender_id,message_type,content,shared_post_id,attachment_path,attachment_name,created_at,read_at")
         .eq("conversation_id",conversation.id).order("created_at",{ascending:true});
       if(error) throw error;
-      setConversationMessages(await addMessageAttachmentUrls((data??[]) as DirectMessage[]));
+      const { data: hiddenRows, error: hiddenError } = await supabase.from("message_hidden_for_me").select("message_id").eq("conversation_id", conversation.id).eq("user_id", userId);
+      if (hiddenError) throw hiddenError;
+      const hiddenIds = new Set((hiddenRows ?? []).map(row => row.message_id as string));
+      setConversationMessages(await addMessageAttachmentUrls(((data??[]) as DirectMessage[]).filter(item => !hiddenIds.has(item.id))));
       const readResult = await supabase.rpc("mark_rapter_messages_read", { p_conversation_id: conversation.id });
       if (readResult.error) setMessage("Could not mark messages as read: " + readResult.error.message);
       await refreshUnreadMessages(userId);
@@ -592,6 +597,29 @@ export default function HomePage() {
       setConversations(old=>[selected,...old.filter(x=>x.id!==selected.id)]);
       await openConversation(selected);
     }catch(error){setMessage("Could not start a conversation. Messaging is available only between mutual fans. "+(error instanceof Error?error.message:"Please try again."));setMessagesLoading(false);}
+  }
+
+  async function deleteSelectedMessages() {
+    if (!selectedMessageIds.length || !activeConversationId || deletingSelectedMessages) return;
+    setDeletingSelectedMessages(true);
+    setMessage("");
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const activeSession = sessionData.session;
+      if (!activeSession || activeSession.user.id !== userId) throw new Error("Your login session expired. Please sign in again.");
+      const rows = selectedMessageIds.map(messageId => ({ message_id: messageId, conversation_id: activeConversationId, user_id: activeSession.user.id }));
+      const { error } = await supabase.from("message_hidden_for_me").upsert(rows, { onConflict: "message_id,user_id", ignoreDuplicates: true });
+      if (error) throw error;
+      const removed = new Set(selectedMessageIds);
+      setConversationMessages(current => current.filter(item => !removed.has(item.id)));
+      setSelectedMessageIds([]);
+      setMessage("Selected messages were deleted from your chat only.");
+    } catch (error) {
+      setMessage("Could not delete selected messages: " + (error instanceof Error ? error.message : String(error)));
+    } finally {
+      setDeletingSelectedMessages(false);
+    }
   }
 
   async function sendDirectMessage() {
@@ -1985,14 +2013,15 @@ export default function HomePage() {
                   {messagesLoading&&conversations.length===0?<p className="p-4 text-sm text-gray-400">Loading...</p>:conversations.length===0?<p className="p-4 text-sm text-gray-400">No chats yet. Open someone's profile and press Message. You must both be Fans of each other.</p>:conversations.map(chat=><button key={chat.id} onClick={()=>openConversation(chat)} className={`flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-white/5 ${activeConversationId===chat.id?"bg-blue-600/15":""}`}>{chat.otherProfile?.avatar_url?<img src={chat.otherProfile.avatar_url} alt="" className="h-10 w-10 rounded-full object-cover"/>:<span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}<span className="truncate text-sm font-semibold">{chat.otherProfile?.display_name||chat.otherProfile?.username||"RAPTER user"}</span>{unreadByConversation[chat.id] ? <span className="ml-auto rounded-full bg-blue-600 px-2 py-0.5 text-xs text-white">{unreadByConversation[chat.id]}</span> : null}</button>)}
                 </aside>
                 <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b]">
-                  {activeConversationId?<><header className="border-b border-white/10 px-5 py-4 font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</header>
+                  {activeConversationId?<><header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-4"><span className="font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</span><div className="flex items-center gap-2">{selectedMessageIds.length>0?<><span className="text-xs text-gray-400">{selectedMessageIds.length} selected</span><button type="button" onClick={deleteSelectedMessages} disabled={deletingSelectedMessages} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{deletingSelectedMessages?"Deleting...":"Delete selected"}</button><button type="button" onClick={()=>setSelectedMessageIds([])} className="rounded-lg border border-white/15 px-3 py-2 text-xs">Cancel</button></>:<button type="button" onClick={()=>setSelectedMessageIds(conversationMessages.map(item=>item.id))} disabled={!conversationMessages.length} className="rounded-lg border border-white/15 px-3 py-2 text-xs disabled:opacity-40">Select all</button>}</div></header>
                     <div className="messages-scrollbar flex-1 space-y-3 overflow-y-auto p-4 [scrollbar-width:thin] [scrollbar-color:#3b82f6_#080d19] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-[#080d19] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-blue-500 hover:[&::-webkit-scrollbar-thumb]:bg-blue-400">
                       {messagesLoading ? <p className="py-8 text-center text-sm text-gray-400">Loading messages...</p> :
                         conversationMessages.length===0 ? <p className="py-12 text-center text-sm text-gray-400">Say hello to start the conversation.</p> :
                         conversationMessages.map(item => {
                           const sharedPost = item.shared_post_id ? posts.find(post => post.id === item.shared_post_id) : undefined;
-                          return <div key={item.id} className={`flex ${item.sender_id===userId?"justify-end":"justify-start"}`}>
-                            <div className={`max-w-[85%] min-w-[120px] rounded-2xl px-4 py-3 ${item.sender_id===userId?"bg-blue-600 text-white":"bg-[#080d19] text-gray-200"}`}>
+                          return <div key={item.id} className={`flex items-center gap-2 ${item.sender_id===userId?"justify-end":"justify-start"}`}>
+                            <input type="checkbox" aria-label="Select message" checked={selectedMessageIds.includes(item.id)} onChange={event=>setSelectedMessageIds(current=>event.target.checked?[...current,item.id]:current.filter(id=>id!==item.id))} className="h-4 w-4 shrink-0 cursor-pointer accent-blue-500" />
+                            <div className={`max-w-[85%] min-w-[120px] rounded-2xl px-4 py-3 ${item.sender_id===userId?"bg-blue-600 text-white":"bg-[#080d19] text-gray-200"} ${selectedMessageIds.includes(item.id)?"ring-2 ring-blue-300":""}`}>
                               {item.message_type === "image" && item.attachment_url ? <div>
                                 <img src={item.attachment_url} alt={item.attachment_name || "Shared image"} className="max-h-80 w-full rounded-xl object-contain" />
                                 {item.attachment_name && <p className="mt-2 text-xs opacity-80">{item.attachment_name}</p>}
