@@ -1415,6 +1415,7 @@ export default function HomePage() {
           <nav className="flex gap-2 overflow-x-auto pb-2 lg:sticky lg:top-24 lg:block lg:space-y-2">
             {[
               "Home",
+              "Create Post",
               "Search Users",
               "Profile",
               "History",
@@ -1433,6 +1434,7 @@ export default function HomePage() {
                 }`}
               >
                 {item === "Home" && "⌂ "}
+                {item === "Create Post" && "＋ "}
                 {item === "Search Users" && "⌕ "}
                 {item === "Profile" && "◉ "}
                 {item === "History" && "↺ "}
@@ -1863,6 +1865,45 @@ export default function HomePage() {
             </div>
           )}
 
+          {section === "Create Post" && (
+            <section className="mx-auto max-w-3xl">
+              <div className="mb-6">
+                <h2 className="text-3xl font-bold">Create a post</h2>
+                <p className="mt-1 text-sm text-gray-400">Share an update, photo or song with your RAPTER community.</p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6 shadow-xl">
+                <label className="mb-2 block text-sm font-semibold text-gray-200" htmlFor="rapter-post-text">What's happening in your world?</label>
+                <textarea
+                  id="rapter-post-text"
+                  value={postText}
+                  onChange={(e) => setPostText(e.target.value)}
+                  placeholder="Write something worth sharing..."
+                  rows={7}
+                  className="w-full resize-y rounded-xl border border-white/10 bg-[#080d19] p-4 text-sm outline-none focus:border-blue-500"
+                />
+                {postFile && <p className="mt-2 text-xs text-blue-300">Selected image: {postFile.name}</p>}
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <input value={musicTitle} onChange={e => setMusicTitle(e.target.value.slice(0,120))} maxLength={120} placeholder="Song title (optional)" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-3 text-sm" />
+                  <input value={musicArtist} onChange={e => setMusicArtist(e.target.value.slice(0,120))} maxLength={120} placeholder="Artist name (optional)" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-3 text-sm" />
+                </div>
+                {postAudioFile && <p className="mt-2 text-xs text-blue-300">Selected song: {postAudioFile.name}</p>}
+                <div className="mt-5 flex flex-wrap items-center gap-3">
+                  <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-3 text-sm text-gray-300 hover:bg-white/5">
+                    Add image
+                    <input type="file" accept="image/*" onChange={(e) => setPostFile(e.target.files?.[0] ?? null)} className="hidden" />
+                  </label>
+                  <label className="cursor-pointer rounded-lg border border-blue-500/30 px-4 py-3 text-sm text-blue-300 hover:bg-blue-500/10">
+                    Add song
+                    <input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav,audio/webm,audio/flac" onChange={e => setPostAudioFile(e.target.files?.[0] ?? null)} className="hidden" />
+                  </label>
+                  <button onClick={() => createPost()} disabled={saving} className="ml-auto rounded-lg bg-blue-600 px-6 py-3 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">
+                    {saving ? "Publishing..." : "Publish post"}
+                  </button>
+                </div>
+              </div>
+            </section>
+          )}
+
           {(section === "Home" || section === "History") && (
             <>
               <div className="mb-6">
@@ -1875,44 +1916,6 @@ export default function HomePage() {
                     : "Discover ideas. Share experiences. Build communities."}
                 </p>
               </div>
-
-              {section === "Home" && (
-                <div className="mb-6 rounded-2xl border border-white/10 bg-[#111a2b] p-5">
-                  <h3 className="mb-3 font-semibold">Create a post</h3>
-                  <textarea
-                    value={postText}
-                    onChange={(e) => setPostText(e.target.value)}
-                    placeholder="What's happening in your world?"
-                    rows={3}
-                    className="w-full resize-none rounded-xl border border-white/10 bg-[#080d19] p-4 text-sm outline-none focus:border-blue-500"
-                  />
-
-                  {postFile && <p className="mt-2 text-xs text-blue-300">Selected image: {postFile.name}</p>}
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2"><input value={musicTitle} onChange={e => setMusicTitle(e.target.value.slice(0,120))} maxLength={120} placeholder="Song title (optional)" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm" /><input value={musicArtist} onChange={e => setMusicArtist(e.target.value.slice(0,120))} maxLength={120} placeholder="Artist name (optional)" className="rounded-lg border border-white/10 bg-[#080d19] px-3 py-2 text-sm" /></div>
-                  {postAudioFile && <p className="mt-2 text-xs text-blue-300">Selected song: {postAudioFile.name}</p>}
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                    <label className="cursor-pointer rounded-lg border border-white/10 px-4 py-2 text-sm text-gray-300 hover:bg-white/5">
-                      Add image
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) =>
-                          setPostFile(e.target.files?.[0] ?? null)
-                        }
-                        className="hidden"
-                      />
-                    </label>
-                    <label className="cursor-pointer rounded-lg border border-blue-500/30 px-4 py-2 text-sm text-blue-300 hover:bg-blue-500/10">Add song<input type="file" accept="audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav,audio/webm,audio/flac" onChange={e => setPostAudioFile(e.target.files?.[0] ?? null)} className="hidden" /></label>
-                    <button
-                      onClick={() => createPost()}
-                      disabled={saving}
-                      className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50"
-                    >
-                      {saving ? "Publishing..." : "Publish"}
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <div className="space-y-5">
                 {visiblePosts.map((post) => (
