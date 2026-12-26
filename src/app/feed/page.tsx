@@ -1934,6 +1934,32 @@ export default function HomePage() {
             </div>
           )}
 
+          {section === "Trending Posts" && (
+            <div>
+              <h2 className="mb-2 text-3xl font-bold">Trending Posts</h2>
+              <p className="mb-6 text-sm text-gray-400">Popular posts ranked by likes, comments, and views.</p>
+              <div className="rapter-masonry">
+                {trendingPosts.map((post, index) => (
+                  <article key={post.id} className="rapter-masonry-card mb-4 break-inside-avoid rounded-2xl border border-white/10 bg-[#111a2b] p-4">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <button onClick={() => post.author && openPublicProfile(post.author)} className="text-left text-sm font-semibold">{post.author?.display_name || post.author?.username || "RAPTER user"}</button>
+                      <span className="text-xs font-bold text-blue-300"># {index + 1}</span>
+                    </div>
+                    {post.content && <p className="mb-3 whitespace-pre-wrap break-words text-sm leading-6 text-gray-200">{post.content}</p>}
+                    {post.image_url && <img src={post.image_url} alt="Trending post" className="mb-3 max-h-[460px] w-full rounded-xl object-contain" />}
+                    {post.audio_url && <audio controls preload="none" src={post.audio_url} className="mb-3 w-full" />}
+                    <div className="flex flex-wrap gap-4 border-t border-white/10 pt-3 text-xs text-gray-400">
+                      <button onClick={() => toggleLike(post.id)} disabled={liking.includes(post.id)}>{liked.includes(post.id) ? "♥ Liked" : "♡ Like"} · {post.like_count ?? 0}</button>
+                      <button onClick={() => setOpenCommentsPostId(post.id)}>Comments · {(post.comments ?? []).length}</button>
+                      <span>Views · {post.view_count ?? 0}</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              {trendingPosts.length === 0 && <p className="rounded-xl border border-white/10 bg-[#111a2b] p-6 text-center text-sm text-gray-400">No posts to trend yet.</p>}
+            </div>
+          )}
+
           {section === "Create Post" && (
             <section className="mx-auto max-w-3xl">
               <div className="mb-6">
