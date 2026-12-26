@@ -1421,6 +1421,11 @@ export default function HomePage() {
     return selected;
   }, [posts]);
 
+  const trendingPosts = [...posts].sort((a, b) => {
+    const score = (post: Post) => (post.like_count ?? 0) * 3 + (post.comments ?? []).length * 4 + (post.view_count ?? 0) * 0.15;
+    return score(b) - score(a);
+  }).slice(0, 20);
+
   const visiblePosts =
     section === "History"
       ? posts.filter((post) => post.user_id === userId)
