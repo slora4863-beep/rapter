@@ -48,7 +48,7 @@ type Post = {
 };
 
 type Conversation = { id:string; user_one:string; user_two:string; created_at:string; last_message_at:string; otherProfile?:Profile };
-type DirectMessage = { id:string; conversation_id:string; sender_id:string; message_type:"text"|"post"; content:string|null; shared_post_id:string|null; created_at:string; read_at:string|null };
+type DirectMessage = { id:string; conversation_id:string; sender_id:string; message_type:"text"|"post"|"image"|"song"; content:string|null; shared_post_id:string|null; attachment_path?:string|null; attachment_name?:string|null; attachment_url?:string; created_at:string; read_at:string|null };
 type ActivityNotification = { id:string; recipient_id:string; actor_id:string; type:string; post_id:string|null; read_at:string|null; created_at:string; actor?:Profile };
 type FanRequest = { id: string; requester_id: string; creator_id: string; created_at: string; requester?: Profile };
 type FanRow = {
@@ -156,6 +156,7 @@ export default function HomePage() {
   const [activeConversationId, setActiveConversationId] = useState("");
   const [conversationMessages, setConversationMessages] = useState<DirectMessage[]>([]);
   const [dmDraft, setDmDraft] = useState("");
+  const [sharePostId, setSharePostId] = useState("");
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [activityItems, setActivityItems] = useState<ActivityNotification[]>([]);
@@ -550,14 +551,33 @@ export default function HomePage() {
     }
   }
 
+  async function addMessageAttachmentUrls(rows: DirectMessage[]): Promise<DirectMessage[]> {
+    return Promise.all(rows.map(async (item) => {
+      if (!item.attachment_path || (item.message_type !== "image" && item.message_type !== "song")) return item;
+      const bucket = item.message_type === "song" ? "rapter-audio" : BUCKET;
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(item.attachment_path, 3600);
+      if (error) console.error("Could not create message attachment URL:", error.message);
+      return { ...item, attachment_url: data?.signedUrl ?? "" };
+    }));
+  }
+
   async function openConversation(conversation:Conversation) {
     setActiveConversationId(conversation.id);setSection("Messages");setMessagesLoading(true);
-    const {data,error}=await supabase.from("messages").select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").eq("conversation_id",conversation.id).order("created_at",{ascending:true});
-    if(error){setMessage("Could not open conversation: "+error.message);setConversationMessages([]);}else setConversationMessages((data??[]) as DirectMessage[]);
-    const readResult = await supabase.rpc("mark_rapter_messages_read", { p_conversation_id: conversation.id });
-    if (readResult.error) setMessage("Could not mark messages as read: " + readResult.error.message);
-    await refreshUnreadMessages(userId);
-    setMessagesLoading(false);
+    try {
+      const {data,error}=await supabase.from("messages")
+        .select("id,conversation_id,sender_id,message_type,content,shared_post_id,attachment_path,attachment_name,created_at,read_at")
+        .eq("conversation_id",conversation.id).order("created_at",{ascending:true});
+      if(error) throw error;
+      setConversationMessages(await addMessageAttachmentUrls((data??[]) as DirectMessage[]));
+      const readResult = await supabase.rpc("mark_rapter_messages_read", { p_conversation_id: conversation.id });
+      if (readResult.error) setMessage("Could not mark messages as read: " + readResult.error.message);
+      await refreshUnreadMessages(userId);
+    } catch(error) {
+      setMessage("Could not open conversation: " + (error instanceof Error ? error.message : String(error)));
+      setConversationMessages([]);
+    } finally {
+      setMessagesLoading(false);
+    }
   }
 
   async function startConversation(person:Profile) {
@@ -590,7 +610,7 @@ export default function HomePage() {
 
       const {data,error}=await supabase.from("messages")
         .insert({conversation_id:activeConversationId,sender_id:activeSession.user.id,message_type:"text",content})
-        .select("id,conversation_id,sender_id,message_type,content,shared_post_id,created_at,read_at").single();
+        .select("id,conversation_id,sender_id,message_type,content,shared_post_id,attachment_path,attachment_name,created_at,read_at").single();
       if(error) throw error;
       setConversationMessages(old=>[...old,data as DirectMessage]);
       setDmDraft("");
@@ -603,6 +623,97 @@ export default function HomePage() {
       setMessage(text.includes("are_mutual_fans") || text.toLowerCase().includes("row-level security")
         ? "Message could not be sent. Check that both accounts are Fans of each other. "+text
         : "Message could not be sent: "+text);
+    } finally {
+      setSendingMessage(false);
+    }
+  }
+
+  async function sendMessageAttachment(file: File, kind: "image" | "song") {
+    if (!activeConversationId || sendingMessage) return;
+    const isImage = kind === "image";
+    const validType = isImage ? file.type.startsWith("image/") : file.type.startsWith("audio/");
+    const maxBytes = isImage ? 8 * 1024 * 1024 : 15 * 1024 * 1024;
+    if (!validType) {
+      setMessage(isImage ? "Choose a valid image file." : "Choose a valid audio file.");
+      return;
+    }
+    if (file.size > maxBytes) {
+      setMessage(isImage ? "Images must be 8 MB or smaller." : "Songs must be 15 MB or smaller.");
+      return;
+    }
+
+    setSendingMessage(true);
+    setMessage("");
+    let uploadedPath = "";
+    const bucket = isImage ? BUCKET : "rapter-audio";
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const activeSession = sessionData.session;
+      if (!activeSession || activeSession.user.id !== userId) {
+        router.replace("/login");
+        throw new Error("Your login session expired. Please sign in again.");
+      }
+
+      const extension = file.name.includes(".") ? file.name.split(".").pop()?.toLowerCase() : (isImage ? "jpg" : "mp3");
+      uploadedPath = `${activeSession.user.id}/messages/${activeConversationId}/${crypto.randomUUID()}.${extension || (isImage ? "jpg" : "mp3")}`;
+      const { error: uploadError } = await supabase.storage.from(bucket).upload(uploadedPath, file, {
+        contentType: file.type,
+        upsert: false,
+      });
+      if (uploadError) throw uploadError;
+
+      const { data, error } = await supabase.from("messages").insert({
+        conversation_id: activeConversationId,
+        sender_id: activeSession.user.id,
+        message_type: kind,
+        content: null,
+        attachment_path: uploadedPath,
+        attachment_name: file.name.slice(0, 180),
+      }).select("id,conversation_id,sender_id,message_type,content,shared_post_id,attachment_path,attachment_name,created_at,read_at").single();
+      if (error) throw error;
+
+      const [messageWithUrl] = await addMessageAttachmentUrls([data as DirectMessage]);
+      setConversationMessages(current => [...current, messageWithUrl]);
+      await loadConversations(activeSession.user.id);
+      await refreshUnreadMessages(activeSession.user.id);
+    } catch (error) {
+      if (uploadedPath) {
+        await supabase.storage.from(bucket).remove([uploadedPath]).catch(() => undefined);
+      }
+      const reason = error instanceof Error ? error.message : String(error);
+      setMessage("Could not send attachment: " + reason);
+    } finally {
+      setSendingMessage(false);
+    }
+  }
+
+  async function sharePostInMessage() {
+    if (!sharePostId || !activeConversationId || sendingMessage) return;
+    setSendingMessage(true);
+    setMessage("");
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const activeSession = sessionData.session;
+      if (!activeSession || activeSession.user.id !== userId) {
+        router.replace("/login");
+        throw new Error("Your login session expired. Please sign in again.");
+      }
+      const { data, error } = await supabase.from("messages").insert({
+        conversation_id: activeConversationId,
+        sender_id: activeSession.user.id,
+        message_type: "post",
+        content: null,
+        shared_post_id: sharePostId,
+      }).select("id,conversation_id,sender_id,message_type,content,shared_post_id,attachment_path,attachment_name,created_at,read_at").single();
+      if (error) throw error;
+      setConversationMessages(current => [...current, data as DirectMessage]);
+      setSharePostId("");
+      await loadConversations(activeSession.user.id);
+      await refreshUnreadMessages(activeSession.user.id);
+    } catch (error) {
+      setMessage("Could not share post: " + (error instanceof Error ? error.message : String(error)));
     } finally {
       setSendingMessage(false);
     }
@@ -1871,8 +1982,55 @@ export default function HomePage() {
                 </aside>
                 <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b]">
                   {activeConversationId?<><header className="border-b border-white/10 px-5 py-4 font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</header>
-                    <div className="flex-1 space-y-3 overflow-y-auto p-4">{messagesLoading?<p className="py-8 text-center text-sm text-gray-400">Loading messages...</p>:conversationMessages.length===0?<p className="py-12 text-center text-sm text-gray-400">Say hello to start the conversation.</p>:conversationMessages.map(item=><div key={item.id} className={`flex ${item.sender_id===userId?"justify-end":"justify-start"}`}><div className={`max-w-[85%] rounded-2xl px-4 py-3 ${item.sender_id===userId?"bg-blue-600 text-white":"bg-[#080d19] text-gray-200"}`}><p className="whitespace-pre-wrap break-words text-sm leading-6">{item.content||"Shared a post"}</p><p className="mt-1 text-right text-[10px] opacity-60">{formatDate(item.created_at)}{item.sender_id===userId ? (item.read_at ? " · Seen" : " · Sent") : ""}</p></div></div>)}</div>
-                    <form onSubmit={e=>{e.preventDefault();sendDirectMessage();}} className="flex gap-2 border-t border-white/10 p-4"><input value={dmDraft} onChange={e=>setDmDraft(e.target.value.slice(0,2000))} maxLength={2000} placeholder="Write a message..." className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#080d19] px-4 py-3 text-sm outline-none focus:border-blue-500"/><button type="submit" disabled={sendingMessage||!dmDraft.trim()} className="rounded-xl bg-blue-600 px-5 text-sm font-semibold disabled:opacity-50">{sendingMessage?"Sending...":"Send"}</button></form>
+                    <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                      {messagesLoading ? <p className="py-8 text-center text-sm text-gray-400">Loading messages...</p> :
+                        conversationMessages.length===0 ? <p className="py-12 text-center text-sm text-gray-400">Say hello or share something to start the conversation.</p> :
+                        conversationMessages.map(item => {
+                          const sharedPost = item.shared_post_id ? posts.find(post => post.id === item.shared_post_id) : undefined;
+                          return <div key={item.id} className={`flex ${item.sender_id===userId?"justify-end":"justify-start"}`}>
+                            <div className={`max-w-[85%] min-w-[120px] rounded-2xl px-4 py-3 ${item.sender_id===userId?"bg-blue-600 text-white":"bg-[#080d19] text-gray-200"}`}>
+                              {item.message_type === "image" && item.attachment_url ? <div>
+                                <img src={item.attachment_url} alt={item.attachment_name || "Shared image"} className="max-h-80 w-full rounded-xl object-contain" />
+                                {item.attachment_name && <p className="mt-2 text-xs opacity-80">{item.attachment_name}</p>}
+                              </div> : null}
+                              {item.message_type === "song" ? <div className="min-w-[220px]">
+                                <p className="mb-2 text-sm font-semibold">♫ {item.attachment_name || "Shared song"}</p>
+                                {item.attachment_url ? <audio controls preload="metadata" src={item.attachment_url} className="w-full" /> : <p className="text-xs opacity-70">Audio unavailable</p>}
+                              </div> : null}
+                              {item.message_type === "post" ? <button type="button" onClick={() => sharedPost && setSelectedPostId(sharedPost.id)} className="block w-full rounded-xl border border-white/15 p-3 text-left hover:bg-white/5">
+                                <p className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-70">Shared a RAPTER post</p>
+                                {sharedPost?.image_url ? <img src={sharedPost.image_url} alt="Shared post" className="mb-2 max-h-48 w-full rounded-lg object-contain" /> : null}
+                                <p className="whitespace-pre-wrap break-words text-sm">{sharedPost?.content || (sharedPost ? "Open shared post" : "This post is no longer available.")}</p>
+                                {sharedPost?.author ? <p className="mt-2 text-xs opacity-70">{sharedPost.author.display_name || sharedPost.author.username || "RAPTER user"}</p> : null}
+                              </button> : null}
+                              {item.message_type === "text" && item.content ? <p className="whitespace-pre-wrap break-words text-sm leading-6">{item.content}</p> : null}
+                              {item.content && (item.message_type === "image" || item.message_type === "song") ? <p className="mt-2 whitespace-pre-wrap break-words text-sm">{item.content}</p> : null}
+                              <p className="mt-2 text-right text-[10px] opacity-60">{formatDate(item.created_at)}{item.sender_id===userId ? (item.read_at ? " · Seen" : " · Sent") : ""}</p>
+                            </div>
+                          </div>;
+                        })}
+                    </div>
+                    <div className="space-y-3 border-t border-white/10 p-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="cursor-pointer rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5">
+                          Image
+                          <input type="file" accept="image/*" className="hidden" disabled={sendingMessage} onChange={event => { const file = event.target.files?.[0]; if (file) void sendMessageAttachment(file, "image"); event.currentTarget.value = ""; }} />
+                        </label>
+                        <label className="cursor-pointer rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5">
+                          Song
+                          <input type="file" accept="audio/*" className="hidden" disabled={sendingMessage} onChange={event => { const file = event.target.files?.[0]; if (file) void sendMessageAttachment(file, "song"); event.currentTarget.value = ""; }} />
+                        </label>
+                        <select value={sharePostId} onChange={event => setSharePostId(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#080d19] px-3 py-2 text-xs text-white">
+                          <option value="">Choose a post to share...</option>
+                          {posts.map(post => <option key={post.id} value={post.id}>{(post.content || "Post").replace(/\s+/g, " ").slice(0, 70)}{post.content && post.content.length > 70 ? "…" : ""}</option>)}
+                        </select>
+                        <button type="button" onClick={sharePostInMessage} disabled={sendingMessage || !sharePostId} className="rounded-lg border border-blue-400/30 px-3 py-2 text-xs text-blue-200 disabled:opacity-40">Share post</button>
+                      </div>
+                      <form onSubmit={e=>{e.preventDefault();sendDirectMessage();}} className="flex gap-2">
+                        <input value={dmDraft} onChange={e=>setDmDraft(e.target.value.slice(0,2000))} maxLength={2000} placeholder="Write a message..." className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#080d19] px-4 py-3 text-sm outline-none focus:border-blue-500"/>
+                        <button type="submit" disabled={sendingMessage||!dmDraft.trim()} className="rounded-xl bg-blue-600 px-5 text-sm font-semibold disabled:opacity-50">{sendingMessage?"Sending...":"Send"}</button>
+                      </form>
+                    </div>
                   </>:<div className="flex flex-1 flex-col items-center justify-center p-8 text-center"><span className="text-4xl">✉</span><h3 className="mt-4 text-lg font-semibold">Your messages</h3><p className="mt-2 text-sm text-gray-400">Choose a conversation or visit a profile and press Message.</p></div>}
                 </section>
               </div>
