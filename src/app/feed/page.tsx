@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 
@@ -90,6 +90,7 @@ export default function HomePage() {
   const [email, setEmail] = useState("");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [showAllFeedPosts, setShowAllFeedPosts] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -430,6 +431,10 @@ export default function HomePage() {
       .channel("rapter-live-" + userId)
       .on("postgres_changes", { event: "*", schema: "public", table: "notifications", filter: "recipient_id=eq." + userId }, () => {
         loadActivity(userId);
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "posts" }, () => {
+        // Refresh the feed when a visible post is created, edited, or deleted.
+        void loadData(userId);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "post_likes" }, async (payload) => {
         const changedLike = (payload.eventType === "DELETE" ? payload.old : payload.new) as { post_id?: string; user_id?: string };
@@ -1388,12 +1393,42 @@ export default function HomePage() {
 
   if (!userId) return null;
 
+  const discoverPosts = useMemo(() => {
+    if (posts.length <= 12) return posts;
+
+    // Shuffle once when posts change, prioritizing different creators.
+    const shuffled = [...posts];
+    for (let index = shuffled.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(Math.random() * (index + 1));
+      [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+    }
+
+    const selected: Post[] = [];
+    const seenAuthors = new Set<string>();
+    for (const post of shuffled) {
+      if (!seenAuthors.has(post.user_id)) {
+        selected.push(post);
+        seenAuthors.add(post.user_id);
+      }
+      if (selected.length === 12) break;
+    }
+    if (selected.length < 12) {
+      for (const post of shuffled) {
+        if (!selected.some((item) => item.id === post.id)) selected.push(post);
+        if (selected.length === 12) break;
+      }
+    }
+    return selected;
+  }, [posts]);
+
   const visiblePosts =
     section === "History"
       ? posts.filter((post) => post.user_id === userId)
       : section === "Communities" && selectedCommunity
         ? posts.filter((post) => post.community_id === selectedCommunity.id)
-        : posts;
+        : section === "Home" && !showAllFeedPosts
+          ? discoverPosts
+          : posts;
 
   return (
     <main className="min-h-screen bg-[#080d19] text-white">
@@ -1933,15 +1968,28 @@ export default function HomePage() {
 
           {(section === "Home" || section === "History") && (
             <>
-              <div className="mb-6">
-                <h2 className="text-3xl font-bold">
-                  {section === "History" ? "Your Post History" : "Your Feed"}
-                </h2>
-                <p className="mt-1 text-sm text-gray-400">
-                  {section === "History"
-                    ? "All the posts you have published."
-                    : "Discover ideas. Share experiences. Build communities."}
-                </p>
+              <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+                <div>
+                  <h2 className="text-3xl font-bold">
+                    {section === "History" ? "Your Post History" : "Your Feed"}
+                  </h2>
+                  <p className="mt-1 text-sm text-gray-400">
+                    {section === "History"
+                      ? "All the posts you have published."
+                      : showAllFeedPosts
+                        ? <>Viewing all {posts.length} available posts.</>
+                        : "A varied selection of posts from across RAPTER."}
+                  </p>
+                </div>
+                {section === "Home" && posts.length > 12 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllFeedPosts((current) => !current)}
+                    className="rounded-xl border border-blue-500/40 px-4 py-2 text-sm font-semibold text-blue-300 transition hover:bg-blue-500/10"
+                  >
+                    {showAllFeedPosts ? "Back to your feed" : <>View all {posts.length} posts</>}
+                  </button>
+                )}
               </div>
 
               <div className="space-y-5">
