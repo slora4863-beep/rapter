@@ -1986,7 +1986,7 @@ export default function HomePage() {
                 </aside>
                 <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b]">
                   {activeConversationId?<><header className="border-b border-white/10 px-5 py-4 font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</header>
-                    <div className="flex-1 space-y-3 overflow-y-auto p-4">
+                    <div className="messages-scrollbar flex-1 space-y-3 overflow-y-auto p-4 [scrollbar-width:thin] [scrollbar-color:#3b82f6_#080d19] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-track]:bg-[#080d19] [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-blue-500 hover:[&::-webkit-scrollbar-thumb]:bg-blue-400">
                       {messagesLoading ? <p className="py-8 text-center text-sm text-gray-400">Loading messages...</p> :
                         conversationMessages.length===0 ? <p className="py-12 text-center text-sm text-gray-400">Say hello to start the conversation.</p> :
                         conversationMessages.map(item => {
