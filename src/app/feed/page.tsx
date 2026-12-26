@@ -554,7 +554,7 @@ export default function HomePage() {
   async function addMessageAttachmentUrls(rows: DirectMessage[]): Promise<DirectMessage[]> {
     return Promise.all(rows.map(async (item) => {
       if (!item.attachment_path || (item.message_type !== "image" && item.message_type !== "song")) return item;
-      const bucket = item.message_type === "song" ? "rapter-audio" : BUCKET;
+      const bucket = item.message_type === "song" ? "rapter-message-audio" : "rapter-message-media";
       const { data, error } = await supabase.storage.from(bucket).createSignedUrl(item.attachment_path, 3600);
       if (error) console.error("Could not create message attachment URL:", error.message);
       return { ...item, attachment_url: data?.signedUrl ?? "" };
@@ -645,7 +645,7 @@ export default function HomePage() {
     setSendingMessage(true);
     setMessage("");
     let uploadedPath = "";
-    const bucket = isImage ? BUCKET : "rapter-audio";
+    const bucket = isImage ? "rapter-message-media" : "rapter-message-audio";
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError) throw sessionError;
@@ -656,7 +656,7 @@ export default function HomePage() {
       }
 
       const extension = file.name.includes(".") ? file.name.split(".").pop()?.toLowerCase() : (isImage ? "jpg" : "mp3");
-      uploadedPath = `${activeSession.user.id}/messages/${activeConversationId}/${crypto.randomUUID()}.${extension || (isImage ? "jpg" : "mp3")}`;
+      uploadedPath = `${activeConversationId}/${activeSession.user.id}/${crypto.randomUUID()}.${extension || (isImage ? "jpg" : "mp3")}`;
       const { error: uploadError } = await supabase.storage.from(bucket).upload(uploadedPath, file, {
         contentType: file.type,
         upsert: false,
