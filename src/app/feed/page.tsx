@@ -1868,10 +1868,10 @@ export default function HomePage() {
           {section === "Create Post" && (
             <section className="mx-auto max-w-3xl">
               <div className="mb-6">
-                <h2 className="text-3xl font-bold">Create a post</h2>
+                <h2 className="text-2xl font-bold sm:text-3xl">Create a post</h2>
                 <p className="mt-1 text-sm text-gray-400">Share an update, photo or song with your RAPTER community.</p>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-6 shadow-xl">
+              <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-4 shadow-xl sm:p-5 md:p-6">
                 <label className="mb-2 block text-sm font-semibold text-gray-200" htmlFor="rapter-post-text">What's happening in your world?</label>
                 <textarea
                   id="rapter-post-text"
