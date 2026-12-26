@@ -1479,6 +1479,7 @@ export default function HomePage() {
               "Home",
               "Create Post",
               "Search Users",
+              "Trending Posts",
               "Profile",
               "History",
               "Communities",
