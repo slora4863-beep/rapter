@@ -38,8 +38,8 @@ body {
 @media (min-width: 1280px) {
   main.min-h-screen section.min-w-0 div.space-y-5:has(> article),
   main.min-h-screen section.min-w-0 div.space-y-4:has(> article) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 1rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
   }
 }
 
