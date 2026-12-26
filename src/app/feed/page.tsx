@@ -1923,7 +1923,7 @@ export default function HomePage() {
                     key={post.id}
                     onMouseEnter={() => recordPostView(post.id)}
                     onTouchStart={() => recordPostView(post.id)}
-                    className="rounded-2xl border border-white/10 bg-[#111a2b] p-5"
+                    className="rapter-feed-post rounded-2xl border border-white/10 bg-[#111a2b] p-5"
                   >
                     <div className="flex items-center gap-3">
                       {post.author?.avatar_url ? (
