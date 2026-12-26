@@ -1045,17 +1045,44 @@ export default function HomePage() {
   async function deletePost(postId: string) {
     if (!window.confirm("Delete this post permanently?")) return;
 
-    const { error } = await supabase
-      .from("posts")
-      .delete()
-      .eq("id", postId)
-      .eq("user_id", userId);
+    setMessage("");
+    try {
+      // Always use the verified current Supabase user for ownership checks.
+      // React state can briefly lag behind when accounts are switched.
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (authError) throw authError;
+      const activeUserId = authData.user?.id;
+      if (!activeUserId) {
+        throw new Error("Your login session is missing. Please sign in again.");
+      }
 
-    if (error) {
-      setMessage("Could not delete post: " + error.message);
-    } else {
+      const targetPost = posts.find((post) => post.id === postId);
+      if (!targetPost) {
+        throw new Error("This post is no longer in the feed. Refresh and try again.");
+      }
+      if (targetPost.user_id !== activeUserId) {
+        throw new Error("This post belongs to a different account. Switch to the account that created it.");
+      }
+
+      const { data: deletedRows, error } = await supabase
+        .from("posts")
+        .delete()
+        .eq("id", postId)
+        .eq("user_id", activeUserId)
+        .select("id");
+
+      if (error) throw error;
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error("No post was deleted. The session or post ownership may have changed; refresh and try again.");
+      }
+
       setPosts((current) => current.filter((post) => post.id !== postId));
       setMessage("Post deleted.");
+    } catch (error) {
+      const info = error as { message?: string; code?: string; details?: string; hint?: string };
+      const detail = [info.message, info.code ? `Code: ${info.code}` : null, info.details, info.hint]
+        .filter(Boolean).join(" — ");
+      setMessage("Could not delete post: " + (detail || "Please refresh and try again."));
     }
   }
 
