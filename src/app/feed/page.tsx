@@ -2025,13 +2025,13 @@ export default function HomePage() {
                 )}
               </div>
 
-              <div className="space-y-5">
+              <div className="rapter-masonry">
                 {visiblePosts.map((post) => (
                   <article
                     key={post.id}
                     onMouseEnter={() => recordPostView(post.id)}
                     onTouchStart={() => recordPostView(post.id)}
-                    className="rapter-feed-post rounded-2xl border border-white/10 bg-[#111a2b] p-5"
+                    className="rapter-feed-post rapter-masonry-card mb-4 break-inside-avoid rounded-2xl border border-white/10 bg-[#111a2b] p-5"
                   >
                     <div className="flex items-center gap-3">
                       {post.author?.avatar_url ? (
