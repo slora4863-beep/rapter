@@ -142,3 +142,52 @@ main.min-h-screen section.min-w-0 div.space-y-4:has(> article) > article img {
     flex-wrap: wrap;
   }
 }
+
+
+/* Masonry feed: cards keep their natural height based on their content. */
+.rapter-masonry {
+  columns: 2;
+  column-gap: 1.25rem;
+}
+
+.rapter-masonry-card {
+  display: inline-block;
+  width: 100%;
+  break-inside: avoid;
+  vertical-align: top;
+  aspect-ratio: auto !important;
+  min-height: 0;
+  overflow: visible;
+}
+
+.rapter-masonry-card > p {
+  display: block !important;
+  overflow: visible !important;
+  -webkit-line-clamp: unset !important;
+  margin-top: 0.75rem;
+}
+
+.rapter-masonry-card > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 460px;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+
+.rapter-masonry-card > div:last-child {
+  margin-top: 0.75rem;
+}
+
+@media (max-width: 639px) {
+  .rapter-masonry {
+    columns: 1;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1279px) {
+  .rapter-masonry {
+    columns: 2;
+  }
+}
