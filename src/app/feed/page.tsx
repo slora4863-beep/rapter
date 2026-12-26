@@ -156,7 +156,7 @@ export default function HomePage() {
   const [activeConversationId, setActiveConversationId] = useState("");
   const [conversationMessages, setConversationMessages] = useState<DirectMessage[]>([]);
   const [dmDraft, setDmDraft] = useState("");
-  const [sharePostId, setSharePostId] = useState("");
+  const [sharePostTargetId, setSharePostTargetId] = useState<string | null>(null);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [activityItems, setActivityItems] = useState<ActivityNotification[]>([]);
@@ -688,8 +688,8 @@ export default function HomePage() {
     }
   }
 
-  async function sharePostInMessage() {
-    if (!sharePostId || !activeConversationId || sendingMessage) return;
+  async function sharePostInMessage(postId: string, conversationId: string) {
+    if (!postId || !conversationId || sendingMessage) return;
     setSendingMessage(true);
     setMessage("");
     try {
@@ -701,15 +701,18 @@ export default function HomePage() {
         throw new Error("Your login session expired. Please sign in again.");
       }
       const { data, error } = await supabase.from("messages").insert({
-        conversation_id: activeConversationId,
+        conversation_id: conversationId,
         sender_id: activeSession.user.id,
         message_type: "post",
         content: null,
-        shared_post_id: sharePostId,
+        shared_post_id: postId,
       }).select("id,conversation_id,sender_id,message_type,content,shared_post_id,attachment_path,attachment_name,created_at,read_at").single();
       if (error) throw error;
-      setConversationMessages(current => [...current, data as DirectMessage]);
-      setSharePostId("");
+      if (activeConversationId === conversationId) {
+        setConversationMessages(current => [...current, data as DirectMessage]);
+      }
+      setSharePostTargetId(null);
+      setMessage("Post shared in your conversation.");
       await loadConversations(activeSession.user.id);
       await refreshUnreadMessages(activeSession.user.id);
     } catch (error) {
@@ -1904,6 +1907,7 @@ export default function HomePage() {
                       <button type="button" onClick={() => { recordPostView(post.id); setSelectedPostId(post.id); }} title="Open large view" aria-label="Open post in large view" className="rounded-lg p-2 text-gray-400 hover:bg-white/10 hover:text-white">⤢</button>
                       <span>♥ {post.like_count ?? 0} likes</span>
                       {post.user_id === userId && <span>◉ {post.view_count ?? 0} views</span>}
+                      <button type="button" onClick={() => setSharePostTargetId(post.id)} className="rounded-lg px-2 py-1 hover:bg-white/10 hover:text-blue-300">↗ Share</button>
                       <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
                         ◯ {(post.comments ?? []).length} comments
                       </button>
@@ -1984,7 +1988,7 @@ export default function HomePage() {
                   {activeConversationId?<><header className="border-b border-white/10 px-5 py-4 font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</header>
                     <div className="flex-1 space-y-3 overflow-y-auto p-4">
                       {messagesLoading ? <p className="py-8 text-center text-sm text-gray-400">Loading messages...</p> :
-                        conversationMessages.length===0 ? <p className="py-12 text-center text-sm text-gray-400">Say hello or share something to start the conversation.</p> :
+                        conversationMessages.length===0 ? <p className="py-12 text-center text-sm text-gray-400">Say hello to start the conversation.</p> :
                         conversationMessages.map(item => {
                           const sharedPost = item.shared_post_id ? posts.find(post => post.id === item.shared_post_id) : undefined;
                           return <div key={item.id} className={`flex ${item.sender_id===userId?"justify-end":"justify-start"}`}>
@@ -2020,11 +2024,7 @@ export default function HomePage() {
                           Song
                           <input type="file" accept="audio/*" className="hidden" disabled={sendingMessage} onChange={event => { const file = event.target.files?.[0]; if (file) void sendMessageAttachment(file, "song"); event.currentTarget.value = ""; }} />
                         </label>
-                        <select value={sharePostId} onChange={event => setSharePostId(event.target.value)} className="min-w-0 flex-1 rounded-lg border border-white/15 bg-[#080d19] px-3 py-2 text-xs text-white">
-                          <option value="">Choose a post to share...</option>
-                          {posts.map(post => <option key={post.id} value={post.id}>{(post.content || "Post").replace(/\s+/g, " ").slice(0, 70)}{post.content && post.content.length > 70 ? "…" : ""}</option>)}
-                        </select>
-                        <button type="button" onClick={sharePostInMessage} disabled={sendingMessage || !sharePostId} className="rounded-lg border border-blue-400/30 px-3 py-2 text-xs text-blue-200 disabled:opacity-40">Share post</button>
+
                       </div>
                       <form onSubmit={e=>{e.preventDefault();sendDirectMessage();}} className="flex gap-2">
                         <input value={dmDraft} onChange={e=>setDmDraft(e.target.value.slice(0,2000))} maxLength={2000} placeholder="Write a message..." className="min-w-0 flex-1 rounded-xl border border-white/10 bg-[#080d19] px-4 py-3 text-sm outline-none focus:border-blue-500"/>
@@ -2151,6 +2151,7 @@ export default function HomePage() {
                     <div className="flex flex-wrap gap-4 border-t border-white/10 pt-3 text-xs text-gray-400">
                       <button onClick={() => toggleLike(post.id)} disabled={liking.includes(post.id)}>{liked.includes(post.id) ? "♥ Liked" : "♡ Like"} · {post.like_count ?? 0}</button>
                       <button onClick={() => setOpenCommentsPostId(post.id)}>Comments · {(post.comments ?? []).length}</button>
+                      <button type="button" onClick={() => setSharePostTargetId(post.id)} className="hover:text-blue-300">↗ Share</button>
                       <span>Views · {post.view_count ?? 0}</span>
                     </div>
                   </article>
@@ -2319,6 +2320,7 @@ export default function HomePage() {
                         ◯ {(post.comments ?? []).length}{" "}
                         {(post.comments ?? []).length === 1 ? "Comment" : "Comments"}
                       </button>
+                      <button type="button" onClick={() => setSharePostTargetId(post.id)} className="hover:text-blue-300">↗ Share</button>
                       {post.user_id === userId && <span className="ml-auto">◉ {post.view_count ?? 0} views</span>}
                     </div>
                   </article>
@@ -2562,6 +2564,7 @@ export default function HomePage() {
                               <button onClick={() => setOpenCommentsPostId(post.id)} className="hover:text-white">
                                 ◯ {(post.comments ?? []).length} comments
                               </button>
+                              <button type="button" onClick={() => setSharePostTargetId(post.id)} className="hover:text-blue-300">↗ Share</button>
                             </div>
                           </article>
                         ))}
@@ -2649,8 +2652,37 @@ export default function HomePage() {
                 <div className="mt-5 flex flex-wrap items-center gap-5 border-t border-white/10 pt-4 text-sm text-gray-400">
                   <span>♥ {expandedPost.like_count ?? 0} likes</span><span>◯ {(expandedPost.comments ?? []).length} comments</span>
                   {expandedPost.user_id === userId && <><span>◉ {expandedPost.view_count ?? 0} views</span><button type="button" onClick={() => pinPost(expandedPost.id)} className="rounded-lg px-3 py-2 text-blue-300 hover:bg-blue-500/10">{featuredPostId === expandedPost.id ? "📌 Unpin post" : "📌 Pin to profile"}</button></>}
+                  <button type="button" onClick={() => { setSelectedPostId(null); setSharePostTargetId(expandedPost.id); }} className="rounded-lg px-3 py-2 hover:bg-white/10 hover:text-blue-300">↗ Share post</button>
                   <button type="button" onClick={() => { setSelectedPostId(null); setOpenCommentsPostId(expandedPost.id); }} className="ml-auto rounded-lg px-3 py-2 hover:bg-white/10 hover:text-white">View comments</button>
                 </div>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
+      {sharePostTargetId && (() => {
+        const postToShare = posts.find(post => post.id === sharePostTargetId);
+        if (!postToShare) return null;
+        return (
+          <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget && !sendingMessage) setSharePostTargetId(null); }}>
+            <section role="dialog" aria-modal="true" aria-label="Share post" className="w-full max-w-md rounded-2xl border border-white/10 bg-[#111a2b] p-5 shadow-2xl">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-lg font-bold">Share post</h3>
+                <button type="button" onClick={() => setSharePostTargetId(null)} disabled={sendingMessage} className="rounded-lg px-3 py-1 text-2xl text-gray-400 hover:bg-white/10">×</button>
+              </div>
+              <div className="mt-4 rounded-xl border border-white/10 bg-[#080d19] p-3">
+                <p className="line-clamp-3 whitespace-pre-wrap break-words text-sm text-gray-200">{postToShare.content || "Photo or song post"}</p>
+                {postToShare.image_url && <img src={postToShare.image_url} alt="Post preview" className="mt-3 max-h-36 w-full rounded-lg object-contain" />}
+                {postToShare.audio_url && <p className="mt-2 text-xs text-blue-300">♫ {postToShare.music_title || "Song"}</p>}
+              </div>
+              <p className="mb-2 mt-5 text-sm font-semibold text-gray-300">Send to a conversation</p>
+              <div className="max-h-64 space-y-2 overflow-y-auto">
+                {conversations.length === 0 ? <p className="rounded-lg bg-[#080d19] p-4 text-sm text-gray-400">No conversations yet. Start a chat before sharing a post.</p> :
+                  conversations.map(chat => <button key={chat.id} type="button" disabled={sendingMessage} onClick={() => void sharePostInMessage(postToShare.id, chat.id)} className="flex w-full items-center gap-3 rounded-xl border border-white/10 p-3 text-left hover:bg-white/5 disabled:opacity-50">
+                    {chat.otherProfile?.avatar_url ? <img src={chat.otherProfile.avatar_url} alt="" className="h-9 w-9 rounded-full object-cover" /> : <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}
+                    <span className="min-w-0 truncate text-sm font-medium">{chat.otherProfile?.display_name || chat.otherProfile?.username || "RAPTER user"}</span>
+                    <span className="ml-auto text-xs text-blue-300">{sendingMessage ? "Sending…" : "Send"}</span>
+                  </button>)}
               </div>
             </section>
           </div>
