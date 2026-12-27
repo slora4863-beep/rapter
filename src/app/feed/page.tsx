@@ -1661,9 +1661,9 @@ export default function HomePage() {
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-[210px_minmax(0,1fr)_250px]">
+      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 xl:grid-cols-[210px_minmax(0,1fr)_250px]">
         <aside>
-          <nav className="flex gap-2 overflow-x-auto pb-2 lg:sticky lg:top-24 lg:block lg:space-y-2">
+          <nav className="flex gap-2 overflow-x-auto pb-2 xl:sticky xl:top-24 xl:block xl:space-y-2">
             {[
               "Home",
               "Create Post",
@@ -1679,7 +1679,7 @@ export default function HomePage() {
               <button
                 key={item}
                 onClick={() => { setMessage(""); setSection(item); }}
-                className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium lg:w-full ${
+                className={`shrink-0 rounded-xl px-4 py-3 text-left text-sm font-medium xl:w-full ${
                   section === item
                     ? "bg-blue-600/20 text-blue-400"
                     : "text-gray-400 hover:bg-white/5 hover:text-white"
@@ -2615,7 +2615,7 @@ export default function HomePage() {
           )}
         </section>
 
-        <aside className="hidden space-y-5 lg:block">
+        <aside className="hidden space-y-5 xl:block">
           <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
             <h3 className="font-bold">Your Account</h3>
             <p className="mt-3 break-all text-sm text-gray-400">{email}</p>
