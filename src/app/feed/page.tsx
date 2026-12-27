@@ -1264,8 +1264,9 @@ export default function HomePage() {
 
     setMessage("");
     try {
-      // Always use the verified current Supabase user for ownership checks.
-      // React state can briefly lag behind when accounts are switched.
+      // Resolve the authenticated account at the moment of the action.
+      // Do not trust cached feed state: it may belong to the previous account
+      // briefly after an account switch.
       const { data: authData, error: authError } = await supabase.auth.getUser();
       if (authError) throw authError;
       const activeUserId = authData.user?.id;
@@ -1273,12 +1274,19 @@ export default function HomePage() {
         throw new Error("Your login session is missing. Please sign in again.");
       }
 
-      const targetPost = posts.find((post) => post.id === postId);
+      // Verify ownership against the database under the current user's RLS context.
+      const { data: targetPost, error: lookupError } = await supabase
+        .from("posts")
+        .select("id, user_id")
+        .eq("id", postId)
+        .maybeSingle();
+
+      if (lookupError) throw lookupError;
       if (!targetPost) {
-        throw new Error("This post is no longer in the feed. Refresh and try again.");
+        throw new Error("This post is no longer available to this account. Refresh the feed and try again.");
       }
       if (targetPost.user_id !== activeUserId) {
-        throw new Error("This post belongs to a different account. Switch to the account that created it.");
+        throw new Error("Only the account that created this post can delete it.");
       }
 
       const { data: deletedRows, error } = await supabase
@@ -1290,7 +1298,7 @@ export default function HomePage() {
 
       if (error) throw error;
       if (!deletedRows || deletedRows.length === 0) {
-        throw new Error("No post was deleted. The session or post ownership may have changed; refresh and try again.");
+        throw new Error("The post was not deleted. Your account may have changed; refresh and try again.");
       }
 
       setPosts((current) => current.filter((post) => post.id !== postId));
