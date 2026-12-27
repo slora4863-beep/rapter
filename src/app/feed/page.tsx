@@ -2493,17 +2493,6 @@ export default function HomePage() {
             <div>
               <h2 className="mb-2 text-3xl font-bold">Trending Posts</h2>
               <p className="mb-6 text-sm text-gray-400">Popular posts ranked by likes, comments, and views.</p>
-              {section === "Home" && (
-                <div className="mb-6 grid gap-3 sm:grid-cols-2">
-                  <button type="button" onClick={()=>{setMessage("");setSection("Parallel Lives");}} className="group rounded-2xl border border-blue-500/25 bg-gradient-to-br from-blue-500/10 to-indigo-500/5 p-4 text-left transition hover:border-blue-400/50 hover:bg-blue-500/10">
-                    <span className="text-2xl">⑂</span><span className="mt-2 block font-bold text-white">Parallel Lives</span><span className="mt-1 block text-xs leading-5 text-gray-400">Create branching stories and explore alternate futures.</span><span className="mt-3 block text-xs font-semibold text-blue-300">Open experience →</span>
-                  </button>
-                  <button type="button" onClick={()=>{setMessage("");setSection("Digital Museums");}} className="group rounded-2xl border border-violet-500/25 bg-gradient-to-br from-violet-500/10 to-fuchsia-500/5 p-4 text-left transition hover:border-violet-400/50 hover:bg-violet-500/10">
-                    <span className="text-2xl">▧</span><span className="mt-2 block font-bold text-white">Digital Museums</span><span className="mt-1 block text-xs leading-5 text-gray-400">Build collections and curate exhibits around your interests.</span><span className="mt-3 block text-xs font-semibold text-violet-300">Open experience →</span>
-                  </button>
-                </div>
-              )}
-
               <div className="rapter-masonry">
                 {trendingPosts.map((post, index) => (
                   <article key={post.id} className="rapter-masonry-card mb-4 break-inside-avoid rounded-2xl border border-white/10 bg-[#111a2b] p-4">
@@ -2591,6 +2580,17 @@ export default function HomePage() {
                   </button>
                 )}
               </div>
+
+              {section === "Home" && (
+                <div className="mb-6 grid gap-3 sm:grid-cols-2">
+                  <button type="button" onClick={()=>{setMessage("");setSection("Parallel Lives");}} className="group rounded-2xl border border-blue-500/25 bg-gradient-to-br from-blue-500/10 to-indigo-500/5 p-4 text-left transition hover:border-blue-400/50 hover:bg-blue-500/10">
+                    <span className="text-2xl">⑂</span><span className="mt-2 block font-bold text-white">Parallel Lives</span><span className="mt-1 block text-xs leading-5 text-gray-400">Create branching stories and explore alternate futures.</span><span className="mt-3 block text-xs font-semibold text-blue-300">Open experience →</span>
+                  </button>
+                  <button type="button" onClick={()=>{setMessage("");setSection("Digital Museums");}} className="group rounded-2xl border border-violet-500/25 bg-gradient-to-br from-violet-500/10 to-fuchsia-500/5 p-4 text-left transition hover:border-violet-400/50 hover:bg-violet-500/10">
+                    <span className="text-2xl">▧</span><span className="mt-2 block font-bold text-white">Digital Museums</span><span className="mt-1 block text-xs leading-5 text-gray-400">Build collections and curate exhibits around your interests.</span><span className="mt-3 block text-xs font-semibold text-violet-300">Open experience →</span>
+                  </button>
+                </div>
+              )}
 
               <div className="rapter-masonry">
                 {visiblePosts.map((post) => (
