@@ -1659,6 +1659,16 @@ export default function HomePage() {
   }
 
   async function loadMuseums() {
+    // Ensure PostgREST receives the signed-in user's JWT before querying
+    // tables whose RLS policies intentionally exclude the anon role.
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const activeSession = sessionData.session;
+    if (sessionError || !activeSession || activeSession.user.id !== userId) {
+      setMessage("Your login session is not available. Please sign in again, then reopen Digital Museums.");
+      if (!activeSession) router.replace("/login");
+      return;
+    }
+
     const [{ data: rows, error: museumError }, { data: items, error: itemError }] = await Promise.all([
       supabase.from("rapter_digital_museums").select("id,owner_id,title,description,created_at").order("created_at", { ascending: false }),
       supabase.from("rapter_museum_items").select("id,museum_id,owner_id,title,description,image_url,created_at").order("created_at", { ascending: false }),
