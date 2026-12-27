@@ -176,6 +176,20 @@ export default function HomePage() {
   const [mysteryRequests, setMysteryRequests] = useState<Array<{request_id:string;direction:string;shared_interests:string[];status:string;created_at:string;revealed_user_id:string|null}>>([]);
   const [mysteryLoading, setMysteryLoading] = useState(false);
   const [mysteryBusyId, setMysteryBusyId] = useState("");
+  const [parallelLives, setParallelLives] = useState<Array<{id:string;creator_id:string;title:string;premise:string;created_at:string}>>([]);
+  const [parallelBranches, setParallelBranches] = useState<Array<{id:string;story_id:string;parent_branch_id:string|null;author_id:string;content:string;created_at:string}>>([]);
+  const [parallelTitle, setParallelTitle] = useState("");
+  const [parallelPremise, setParallelPremise] = useState("");
+  const [parallelDrafts, setParallelDrafts] = useState<Record<string,string>>({});
+  const [parallelParents, setParallelParents] = useState<Record<string,string>>({});
+  const [parallelSaving, setParallelSaving] = useState(false);
+  const [museums, setMuseums] = useState<Array<{id:string;owner_id:string;title:string;description:string;created_at:string}>>([]);
+  const [museumItems, setMuseumItems] = useState<Array<{id:string;museum_id:string;owner_id:string;title:string;description:string;image_url:string|null;created_at:string}>>([]);
+  const [museumTitle, setMuseumTitle] = useState("");
+  const [museumDescription, setMuseumDescription] = useState("");
+  const [museumItemDrafts, setMuseumItemDrafts] = useState<Record<string,{title:string;description:string;image_url:string}>>({});
+  const [museumSaving, setMuseumSaving] = useState(false);
+
 
   const discoverPosts = useMemo(() => {
     if (posts.length <= 12) return posts;
@@ -1611,6 +1625,73 @@ export default function HomePage() {
     }
   }
 
+
+  async function loadParallelLives() {
+    const [{ data: stories, error: storyError }, { data: branches, error: branchError }] = await Promise.all([
+      supabase.from("rapter_parallel_lives").select("id,creator_id,title,premise,created_at").order("created_at", { ascending: false }),
+      supabase.from("rapter_parallel_branches").select("id,story_id,parent_branch_id,author_id,content,created_at").order("created_at", { ascending: true }),
+    ]);
+    if (storyError || branchError) { setMessage("Could not load Parallel Lives: " + (storyError?.message || branchError?.message)); return; }
+    setParallelLives((stories ?? []) as typeof parallelLives);
+    setParallelBranches((branches ?? []) as typeof parallelBranches);
+  }
+
+  async function createParallelLife() {
+    const title = parallelTitle.trim(); const premise = parallelPremise.trim();
+    if (!title || !premise) { setMessage("Add a title and a starting scenario."); return; }
+    setParallelSaving(true);
+    const { error } = await supabase.from("rapter_parallel_lives").insert({ creator_id: userId, title, premise });
+    if (error) setMessage("Could not create Parallel Life: " + error.message);
+    else { setParallelTitle(""); setParallelPremise(""); setMessage("Your Parallel Life is live. Others can add alternate paths."); await loadParallelLives(); }
+    setParallelSaving(false);
+  }
+
+  async function addParallelBranch(storyId: string) {
+    const content = (parallelDrafts[storyId] ?? "").trim();
+    if (!content) { setMessage("Write a continuation before adding a branch."); return; }
+    setParallelSaving(true);
+    const { error } = await supabase.from("rapter_parallel_branches").insert({
+      story_id: storyId, parent_branch_id: parallelParents[storyId] || null, author_id: userId, content,
+    });
+    if (error) setMessage("Could not add story branch: " + error.message);
+    else { setParallelDrafts(old => ({ ...old, [storyId]: "" })); setMessage("Your alternate path has been added."); await loadParallelLives(); }
+    setParallelSaving(false);
+  }
+
+  async function loadMuseums() {
+    const [{ data: rows, error: museumError }, { data: items, error: itemError }] = await Promise.all([
+      supabase.from("rapter_digital_museums").select("id,owner_id,title,description,created_at").order("created_at", { ascending: false }),
+      supabase.from("rapter_museum_items").select("id,museum_id,owner_id,title,description,image_url,created_at").order("created_at", { ascending: false }),
+    ]);
+    if (museumError || itemError) { setMessage("Could not load Digital Museums: " + (museumError?.message || itemError?.message)); return; }
+    setMuseums((rows ?? []) as typeof museums);
+    setMuseumItems((items ?? []) as typeof museumItems);
+  }
+
+  async function createMuseum() {
+    const title = museumTitle.trim();
+    if (!title) { setMessage("Give your museum a title."); return; }
+    setMuseumSaving(true);
+    const { error } = await supabase.from("rapter_digital_museums").insert({ owner_id: userId, title, description: museumDescription.trim() });
+    if (error) setMessage("Could not create museum: " + error.message);
+    else { setMuseumTitle(""); setMuseumDescription(""); setMessage("Your Digital Museum has been created."); await loadMuseums(); }
+    setMuseumSaving(false);
+  }
+
+  async function addMuseumItem(museumId: string) {
+    const draft = museumItemDrafts[museumId] ?? { title: "", description: "", image_url: "" };
+    if (!draft.title.trim()) { setMessage("Add an exhibit title."); return; }
+    if (draft.image_url.trim() && !/^https:\/\//i.test(draft.image_url.trim())) { setMessage("Exhibit image links must start with https://."); return; }
+    setMuseumSaving(true);
+    const { error } = await supabase.from("rapter_museum_items").insert({
+      museum_id: museumId, owner_id: userId, title: draft.title.trim(),
+      description: draft.description.trim(), image_url: draft.image_url.trim() || null,
+    });
+    if (error) setMessage("Could not add exhibit: " + error.message);
+    else { setMuseumItemDrafts(old => ({ ...old, [museumId]: { title: "", description: "", image_url: "" } })); setMessage("Exhibit added to your museum."); await loadMuseums(); }
+    setMuseumSaving(false);
+  }
+
   async function loadCapsules() {
     const { data, error } = await supabase.from("rapter_time_capsules").select("id,owner_id,title,message,unlock_at,community_id,created_at").order("unlock_at", { ascending: true });
     if (error) { setMessage("Could not load Time Capsules: " + error.message); return; }
@@ -1715,6 +1796,8 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!userId) return;
+    if (section === "Parallel Lives") void loadParallelLives();
+    if (section === "Digital Museums") void loadMuseums();
     if (section === "Time Capsule") void loadCapsules();
     if (section === "Mystery Connections") void loadMysteryData();
   }, [section, userId]);
@@ -1802,6 +1885,8 @@ export default function HomePage() {
               "Communities",
               "Messages",
               "Activity",
+              "Parallel Lives",
+              "Digital Museums",
               "Time Capsule",
               "Mystery Connections",
               "Settings",
@@ -1824,6 +1909,8 @@ export default function HomePage() {
                 {item === "Communities" && "◇ "}
                 {item === "Messages" && "✉ "}
                 {item === "Activity" && "◉ "}
+                {item === "Parallel Lives" && "⑂ "}
+                {item === "Digital Museums" && "▧ "}
                 {item === "Time Capsule" && "⌛ "}
                 {item === "Mystery Connections" && "✧ "}
                 {item === "Settings" && "⚙ "}
@@ -2137,6 +2224,65 @@ export default function HomePage() {
             </div>
           )}
 
+
+          {section === "Parallel Lives" && (
+            <div className="space-y-6">
+              <div><h2 className="text-3xl font-bold">⑂ Parallel Lives</h2><p className="mt-2 text-sm text-gray-400">One starting scenario. Many possible futures. Build alternate story paths together.</p></div>
+              <section className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                <h3 className="font-bold">Start a new story world</h3>
+                <input value={parallelTitle} onChange={e=>setParallelTitle(e.target.value.slice(0,100))} maxLength={100} placeholder="Story title" className="mt-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm"/>
+                <textarea value={parallelPremise} onChange={e=>setParallelPremise(e.target.value.slice(0,2000))} maxLength={2000} rows={4} placeholder="Set the scene and end with a decision or turning point..." className="mt-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm"/>
+                <div className="mt-3 flex items-center justify-between gap-3"><span className="text-xs text-gray-500">{parallelPremise.length}/2000</span><button type="button" onClick={()=>void createParallelLife()} disabled={parallelSaving||!parallelTitle.trim()||!parallelPremise.trim()} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold disabled:opacity-50">{parallelSaving?"Publishing...":"Create story world"}</button></div>
+              </section>
+              <div className="space-y-4">
+                {parallelLives.length===0?<p className="rounded-xl border border-white/10 bg-[#111a2b] p-6 text-center text-sm text-gray-400">No story worlds yet. Start one and let the community decide what happens next.</p>:parallelLives.map(story=>{
+                  const branches=parallelBranches.filter(b=>b.story_id===story.id);
+                  const roots=branches.filter(b=>!b.parent_branch_id);
+                  const children=branches.filter(b=>b.parent_branch_id);
+                  return <article key={story.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                    <h3 className="text-xl font-bold">{story.title}</h3><p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-gray-300">{story.premise}</p>
+                    <div className="mt-5 space-y-3"><h4 className="text-sm font-semibold text-blue-300">Alternate paths ({branches.length})</h4>
+                      {roots.map(root=><div key={root.id} className="rounded-xl border border-white/10 bg-[#080d19] p-4"><p className="whitespace-pre-wrap text-sm leading-6">{root.content}</p><p className="mt-2 text-xs text-gray-500">A possible direction</p>
+                        {children.filter(child=>child.parent_branch_id===root.id).map(child=><div key={child.id} className="ml-4 mt-3 rounded-lg border-l-2 border-blue-500/50 bg-white/[0.03] p-3"><p className="whitespace-pre-wrap text-sm leading-6">{child.content}</p><p className="mt-1 text-xs text-gray-500">Branch from this path</p></div>)}
+                      </div>)}
+                      {branches.filter(b=>!b.parent_branch_id).length===0&&<p className="text-xs text-gray-500">Be the first to add a possible path.</p>}
+                    </div>
+                    <div className="mt-5 border-t border-white/10 pt-4">
+                      <label className="block text-xs text-gray-400">Continue the original scenario or branch from a path
+                        <select value={parallelParents[story.id]??""} onChange={e=>setParallelParents(old=>({...old,[story.id]:e.target.value}))} className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-2.5 text-sm text-white"><option value="">Start a new alternate path</option>{branches.map(branch=><option key={branch.id} value={branch.id}>{branch.content.slice(0,85)}{branch.content.length>85?"…":""}</option>)}</select>
+                      </label>
+                      <textarea value={parallelDrafts[story.id]??""} onChange={e=>setParallelDrafts(old=>({...old,[story.id]:e.target.value.slice(0,3000)}))} rows={3} maxLength={3000} placeholder="What happens next in this version?" className="mt-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm"/>
+                      <button type="button" onClick={()=>void addParallelBranch(story.id)} disabled={parallelSaving||!(parallelDrafts[story.id]??"").trim()} className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">{parallelSaving?"Adding...":"Add this path"}</button>
+                    </div>
+                  </article>;
+                })}
+              </div>
+            </div>
+          )}
+
+          {section === "Digital Museums" && (
+            <div className="space-y-6">
+              <div><h2 className="text-3xl font-bold">▧ Digital Museums</h2><p className="mt-2 text-sm text-gray-400">Create a collection around a passion, a topic, or things worth preserving. Build your own exhibit space.</p></div>
+              <section className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                <h3 className="font-bold">Create a museum</h3>
+                <input value={museumTitle} onChange={e=>setMuseumTitle(e.target.value.slice(0,100))} maxLength={100} placeholder="Museum name" className="mt-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm"/>
+                <textarea value={museumDescription} onChange={e=>setMuseumDescription(e.target.value.slice(0,500))} maxLength={500} rows={2} placeholder="What is this museum about?" className="mt-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm"/>
+                <button type="button" onClick={()=>void createMuseum()} disabled={museumSaving||!museumTitle.trim()} className="mt-3 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold disabled:opacity-50">{museumSaving?"Creating...":"Create museum"}</button>
+              </section>
+              <div className="grid gap-4">
+                {museums.length===0?<p className="rounded-xl border border-white/10 bg-[#111a2b] p-6 text-center text-sm text-gray-400">No museums yet. Create the first collection.</p>:museums.map(museum=>{
+                  const items=museumItems.filter(item=>item.museum_id===museum.id);
+                  const draft=museumItemDrafts[museum.id]??{title:"",description:"",image_url:""};
+                  return <article key={museum.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                    <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xl font-bold">{museum.title}</h3>{museum.description&&<p className="mt-1 text-sm text-gray-400">{museum.description}</p>}</div><span className="rounded-full bg-blue-500/10 px-3 py-1 text-xs text-blue-300">{items.length} exhibits</span></div>
+                    {items.length>0&&<div className="mt-4 grid gap-3 sm:grid-cols-2">{items.map(item=><div key={item.id} className="overflow-hidden rounded-xl border border-white/10 bg-[#080d19]">{item.image_url&&<img src={item.image_url} alt={item.title} className="max-h-56 w-full object-cover"/>}<div className="p-3"><h4 className="font-semibold">{item.title}</h4>{item.description&&<p className="mt-1 whitespace-pre-wrap text-sm text-gray-400">{item.description}</p>}</div></div>)}</div>}
+                    {museum.owner_id===userId&&<div className="mt-5 border-t border-white/10 pt-4"><h4 className="text-sm font-semibold">Add an exhibit</h4><input value={draft.title} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,title:e.target.value.slice(0,100)}}))} maxLength={100} placeholder="Exhibit title" className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d19] p-3 text-sm"/><textarea value={draft.description} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,description:e.target.value.slice(0,1000)}}))} maxLength={1000} rows={2} placeholder="Description" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-3 text-sm"/><input value={draft.image_url} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,image_url:e.target.value.slice(0,1000)}}))} placeholder="Image URL (optional, https://)" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-3 text-sm"/><button type="button" onClick={()=>void addMuseumItem(museum.id)} disabled={museumSaving||!draft.title.trim()} className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">{museumSaving?"Saving...":"Add exhibit"}</button></div>}
+                  </article>;
+                })}
+              </div>
+            </div>
+          )}
+
           {section === "Time Capsule" && (
             <div className="space-y-6">
               <div><h2 className="text-3xl font-bold">⌛ Time Capsule</h2><p className="mt-2 text-sm text-gray-400">Write something for your future self, or seal a message for a community to open later.</p></div>
@@ -2347,6 +2493,17 @@ export default function HomePage() {
             <div>
               <h2 className="mb-2 text-3xl font-bold">Trending Posts</h2>
               <p className="mb-6 text-sm text-gray-400">Popular posts ranked by likes, comments, and views.</p>
+              {section === "Home" && (
+                <div className="mb-6 grid gap-3 sm:grid-cols-2">
+                  <button type="button" onClick={()=>{setMessage("");setSection("Parallel Lives");}} className="group rounded-2xl border border-blue-500/25 bg-gradient-to-br from-blue-500/10 to-indigo-500/5 p-4 text-left transition hover:border-blue-400/50 hover:bg-blue-500/10">
+                    <span className="text-2xl">⑂</span><span className="mt-2 block font-bold text-white">Parallel Lives</span><span className="mt-1 block text-xs leading-5 text-gray-400">Create branching stories and explore alternate futures.</span><span className="mt-3 block text-xs font-semibold text-blue-300">Open experience →</span>
+                  </button>
+                  <button type="button" onClick={()=>{setMessage("");setSection("Digital Museums");}} className="group rounded-2xl border border-violet-500/25 bg-gradient-to-br from-violet-500/10 to-fuchsia-500/5 p-4 text-left transition hover:border-violet-400/50 hover:bg-violet-500/10">
+                    <span className="text-2xl">▧</span><span className="mt-2 block font-bold text-white">Digital Museums</span><span className="mt-1 block text-xs leading-5 text-gray-400">Build collections and curate exhibits around your interests.</span><span className="mt-3 block text-xs font-semibold text-violet-300">Open experience →</span>
+                  </button>
+                </div>
+              )}
+
               <div className="rapter-masonry">
                 {trendingPosts.map((post, index) => (
                   <article key={post.id} className="rapter-masonry-card mb-4 break-inside-avoid rounded-2xl border border-white/10 bg-[#111a2b] p-4">
