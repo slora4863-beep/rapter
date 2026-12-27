@@ -164,6 +164,18 @@ export default function HomePage() {
   const [activityItems, setActivityItems] = useState<ActivityNotification[]>([]);
   const [activityLoading, setActivityLoading] = useState(false);
   const [unreadByConversation, setUnreadByConversation] = useState<Record<string, number>>({});
+  const [capsules, setCapsules] = useState<Array<{id:string;owner_id:string;title:string;message:string;unlock_at:string;community_id:string|null;created_at:string}>>([]);
+  const [capsuleTitle, setCapsuleTitle] = useState("");
+  const [capsuleMessage, setCapsuleMessage] = useState("");
+  const [capsuleUnlockAt, setCapsuleUnlockAt] = useState("");
+  const [capsuleCommunityId, setCapsuleCommunityId] = useState("");
+  const [capsuleSaving, setCapsuleSaving] = useState(false);
+  const [mysteryEnabled, setMysteryEnabled] = useState(false);
+  const [mysteryInterestsText, setMysteryInterestsText] = useState("");
+  const [mysteryMatches, setMysteryMatches] = useState<Array<{match_token:string;shared_interests:string[]}>>([]);
+  const [mysteryRequests, setMysteryRequests] = useState<Array<{request_id:string;direction:string;shared_interests:string[];status:string;created_at:string;revealed_user_id:string|null}>>([]);
+  const [mysteryLoading, setMysteryLoading] = useState(false);
+  const [mysteryBusyId, setMysteryBusyId] = useState("");
 
   const discoverPosts = useMemo(() => {
     if (posts.length <= 12) return posts;
@@ -1599,6 +1611,114 @@ export default function HomePage() {
     }
   }
 
+  async function loadCapsules() {
+    const { data, error } = await supabase.from("rapter_time_capsules").select("id,owner_id,title,message,unlock_at,community_id,created_at").order("unlock_at", { ascending: true });
+    if (error) { setMessage("Could not load Time Capsules: " + error.message); return; }
+    setCapsules((data ?? []) as typeof capsules);
+  }
+
+  async function createCapsule() {
+    const title = capsuleTitle.trim();
+    const body = capsuleMessage.trim();
+    const unlockAt = new Date(capsuleUnlockAt);
+    if (!title || !body || !capsuleUnlockAt || Number.isNaN(unlockAt.getTime()) || unlockAt.getTime() <= Date.now()) {
+      setMessage("Add a title, a message, and a future unlock date.");
+      return;
+    }
+    setCapsuleSaving(true);
+    setMessage("");
+    const { error } = await supabase.from("rapter_time_capsules").insert({
+      owner_id: userId, title, message: body, unlock_at: unlockAt.toISOString(),
+      community_id: capsuleCommunityId || null,
+    });
+    if (error) setMessage("Could not create Time Capsule: " + error.message);
+    else {
+      setCapsuleTitle(""); setCapsuleMessage(""); setCapsuleUnlockAt(""); setCapsuleCommunityId("");
+      setMessage("Your Time Capsule has been sealed.");
+      await loadCapsules();
+    }
+    setCapsuleSaving(false);
+  }
+
+  async function loadMysteryData() {
+    setMysteryLoading(true);
+    const [profileResult, requestResult] = await Promise.all([
+      supabase.from("rapter_mystery_profiles").select("interests,enabled").eq("user_id", userId).maybeSingle(),
+      supabase.rpc("rapter_mystery_requests"),
+    ]);
+    if (profileResult.error) setMessage("Could not load Mystery Connections settings: " + profileResult.error.message);
+    else {
+      setMysteryEnabled(Boolean(profileResult.data?.enabled));
+      setMysteryInterestsText((profileResult.data?.interests ?? []).join(", "));
+    }
+    if (requestResult.error) setMessage("Could not load Mystery Connections: " + requestResult.error.message);
+    else setMysteryRequests((requestResult.data ?? []) as typeof mysteryRequests);
+    setMysteryLoading(false);
+  }
+
+  async function saveMysteryProfile(nextEnabled = mysteryEnabled) {
+    const interests = [...new Set(mysteryInterestsText.split(",").map(value => value.trim().toLowerCase()).filter(Boolean))].slice(0, 8);
+    if (nextEnabled && interests.length === 0) {
+      setMessage("Add at least one interest before enabling Mystery Connections.");
+      return;
+    }
+    setMysteryBusyId("profile");
+    const { error } = await supabase.from("rapter_mystery_profiles").upsert({
+      user_id: userId, interests, enabled: nextEnabled, updated_at: new Date().toISOString(),
+    }, { onConflict: "user_id" });
+    if (error) setMessage("Could not save Mystery Connections: " + error.message);
+    else {
+      setMysteryEnabled(nextEnabled);
+      setMysteryInterestsText(interests.join(", "));
+      setMessage(nextEnabled ? "Mystery Connections is enabled. You can now discover people with shared interests." : "Mystery Connections is paused.");
+      await findMysteryMatches();
+      await loadMysteryData();
+    }
+    setMysteryBusyId("");
+  }
+
+  async function findMysteryMatches() {
+    const { data, error } = await supabase.rpc("rapter_mystery_matches");
+    if (error) { setMessage("Could not find Mystery Connections: " + error.message); return; }
+    setMysteryMatches((data ?? []) as typeof mysteryMatches);
+  }
+
+  async function requestMysteryConnection(matchToken: string) {
+    setMysteryBusyId(matchToken);
+    const { error } = await supabase.rpc("rapter_mystery_request", { p_match_token: matchToken });
+    if (error) setMessage("Could not send mystery request: " + error.message);
+    else {
+      setMessage("Your anonymous connection request was sent.");
+      await findMysteryMatches();
+      await loadMysteryData();
+    }
+    setMysteryBusyId("");
+  }
+
+  async function respondMysteryConnection(requestId: string, accept: boolean) {
+    setMysteryBusyId(requestId);
+    const { error } = await supabase.rpc("rapter_mystery_respond", { p_request_id: requestId, p_accept: accept });
+    if (error) setMessage("Could not update mystery request: " + error.message);
+    else {
+      setMessage(accept ? "Connection accepted. You can now see each other's profiles." : "Request declined.");
+      await loadMysteryData();
+    }
+    setMysteryBusyId("");
+  }
+
+  async function openRevealedMysteryProfile(personId: string) {
+    const { data, error } = await supabase.from("profiles").select("id,display_name,username,bio,avatar_path,cover_image_path,profile_theme,website_url,featured_post_id,is_private").eq("id", personId).single();
+    if (error || !data) { setMessage("Could not open the connected profile: " + (error?.message ?? "Profile unavailable.")); return; }
+    const [person] = await addAvatarUrls([data as Profile]);
+    openPublicProfile(person);
+  }
+
+  useEffect(() => {
+    if (!userId) return;
+    if (section === "Time Capsule") void loadCapsules();
+    if (section === "Mystery Connections") void loadMysteryData();
+  }, [section, userId]);
+
   function formatDate(date: string) {
     return new Date(date).toLocaleString();
   }
@@ -1682,6 +1802,8 @@ export default function HomePage() {
               "Communities",
               "Messages",
               "Activity",
+              "Time Capsule",
+              "Mystery Connections",
               "Settings",
             ].map((item) => (
               <button
@@ -1702,6 +1824,8 @@ export default function HomePage() {
                 {item === "Communities" && "◇ "}
                 {item === "Messages" && "✉ "}
                 {item === "Activity" && "◉ "}
+                {item === "Time Capsule" && "⌛ "}
+                {item === "Mystery Connections" && "✧ "}
                 {item === "Settings" && "⚙ "}
                 {item}{item === "Activity" && activityItems.some((entry) => !entry.read_at) ? ` · ${activityItems.filter((entry) => !entry.read_at).length}` : ""}{item === "Messages" && Object.values(unreadByConversation).reduce((sum, count) => sum + count, 0) > 0 ? ` · ${Object.values(unreadByConversation).reduce((sum, count) => sum + count, 0)}` : ""}
               </button>
@@ -2010,6 +2134,54 @@ export default function HomePage() {
                   </button>;
                 })}</div>
               }
+            </div>
+          )}
+
+          {section === "Time Capsule" && (
+            <div className="space-y-6">
+              <div><h2 className="text-3xl font-bold">⌛ Time Capsule</h2><p className="mt-2 text-sm text-gray-400">Write something for your future self, or seal a message for a community to open later.</p></div>
+              <section className="rounded-2xl border border-white/10 bg-[#111a2b] p-5 sm:p-6">
+                <h3 className="text-lg font-bold">Create a capsule</h3>
+                <div className="mt-4 space-y-3">
+                  <input value={capsuleTitle} onChange={e=>setCapsuleTitle(e.target.value.slice(0,100))} maxLength={100} placeholder="Give your capsule a title" className="w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500"/>
+                  <textarea value={capsuleMessage} onChange={e=>setCapsuleMessage(e.target.value.slice(0,4000))} maxLength={4000} rows={5} placeholder="Write a message to your future self or community..." className="w-full resize-y rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500"/>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="text-xs text-gray-400">Unlock date and time<input type="datetime-local" value={capsuleUnlockAt} onChange={e=>setCapsuleUnlockAt(e.target.value)} min={new Date(Date.now()+60000).toISOString().slice(0,16)} className="mt-2 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm text-white"/></label>
+                    <label className="text-xs text-gray-400">Who can open it?<select value={capsuleCommunityId} onChange={e=>setCapsuleCommunityId(e.target.value)} className="mt-2 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm text-white"><option value="">Only me</option>{communities.filter(c=>communityMemberIds.includes(c.id)).map(c=><option key={c.id} value={c.id}>Community: {c.name}</option>)}</select></label>
+                  </div>
+                  <div className="flex items-center justify-between gap-3"><span className="text-xs text-gray-500">{capsuleMessage.length}/4000 characters</span><button type="button" onClick={()=>void createCapsule()} disabled={capsuleSaving||!capsuleTitle.trim()||!capsuleMessage.trim()||!capsuleUnlockAt} className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold hover:bg-blue-500 disabled:opacity-50">{capsuleSaving?"Sealing...":"Seal Time Capsule"}</button></div>
+                </div>
+              </section>
+              <section className="space-y-3">
+                <div className="flex items-center justify-between"><h3 className="text-xl font-bold">Your capsules</h3><button type="button" onClick={()=>void loadCapsules()} className="rounded-lg border border-white/15 px-3 py-2 text-xs hover:bg-white/5">Refresh</button></div>
+                {capsules.length===0?<p className="rounded-2xl border border-white/10 bg-[#111a2b] p-8 text-center text-sm text-gray-400">No capsules yet. Create your first one above.</p>:capsules.map(c=>{
+                  const unlocked=new Date(c.unlock_at).getTime()<=Date.now();
+                  const community=communities.find(x=>x.id===c.community_id);
+                  return <article key={c.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-bold">{c.title}</h4><span className={"rounded-full px-3 py-1 text-xs "+(unlocked?"bg-emerald-500/10 text-emerald-300":"bg-amber-500/10 text-amber-300")}>{unlocked?"Unlocked":"Sealed"}</span></div>
+                    <p className="mt-2 text-xs text-gray-500">{community?"Community: "+community.name:"Private · Only you"} · {unlocked?"Unlocked":"Opens"} {new Date(c.unlock_at).toLocaleString()}</p>
+                    {unlocked?<p className="mt-4 whitespace-pre-wrap break-words text-sm leading-7 text-gray-200">{c.message}</p>:<p className="mt-4 text-sm text-gray-500">🔒 This message stays hidden until its unlock date.</p>}
+                  </article>;
+                })}
+              </section>
+            </div>
+          )}
+
+          {section === "Mystery Connections" && (
+            <div className="space-y-6">
+              <div><h2 className="text-3xl font-bold">✧ Mystery Connections</h2><p className="mt-2 text-sm text-gray-400">Meet people through shared interests. Your profile stays hidden until both people agree to connect.</p></div>
+              <section className="rounded-2xl border border-white/10 bg-[#111a2b] p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-bold">Your discovery settings</h3><p className="mt-1 text-xs text-gray-400">Opt in or pause discovery whenever you want.</p></div><span className={"rounded-full px-3 py-1 text-xs "+(mysteryEnabled?"bg-emerald-500/10 text-emerald-300":"bg-white/10 text-gray-400")}>{mysteryEnabled?"Opted in":"Paused"}</span></div>
+                <label className="mt-4 block text-sm text-gray-300">Interests (comma separated, up to 8)<input value={mysteryInterestsText} onChange={e=>setMysteryInterestsText(e.target.value.slice(0,500))} placeholder="e.g. coding, astronomy, drawing, chess" className="mt-2 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm outline-none focus:border-blue-500"/></label>
+                <div className="mt-3 flex flex-wrap gap-2"><button type="button" onClick={()=>void saveMysteryProfile(true)} disabled={mysteryBusyId==="profile"} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold disabled:opacity-50">{mysteryBusyId==="profile"?"Saving...":"Save & enable"}</button><button type="button" onClick={()=>void saveMysteryProfile(false)} disabled={mysteryBusyId==="profile"} className="rounded-xl border border-white/15 px-4 py-2.5 text-sm hover:bg-white/5 disabled:opacity-50">Pause discovery</button><button type="button" onClick={()=>void findMysteryMatches()} disabled={!mysteryEnabled} className="rounded-xl border border-blue-500/30 px-4 py-2.5 text-sm text-blue-300 hover:bg-blue-500/10 disabled:opacity-40">Find matches</button></div>
+                <p className="mt-3 text-xs leading-5 text-gray-500">Only shared interests and a random alias are shown before acceptance. No public profile link or contact details are shared. Never include personal contact information in your interests.</p>
+              </section>
+              <section className="space-y-3"><h3 className="text-xl font-bold">People with shared interests</h3>
+                {!mysteryEnabled?<p className="rounded-xl border border-white/10 bg-[#111a2b] p-5 text-sm text-gray-400">Enable discovery above to see possible matches.</p>:mysteryMatches.length===0?<p className="rounded-xl border border-white/10 bg-[#111a2b] p-5 text-sm text-gray-400">No new matches yet. Try adding more interests or check again later.</p>:mysteryMatches.map((match,index)=><article key={match.match_token} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#111a2b] p-4"><div><p className="font-semibold">Mystery member #{index+1}</p><p className="mt-1 text-xs text-gray-400">Shared interests: {match.shared_interests.join(", ")}</p></div><button type="button" onClick={()=>void requestMysteryConnection(match.match_token)} disabled={Boolean(mysteryBusyId)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">{mysteryBusyId===match.match_token?"Sending...":"Request connection"}</button></article>)}
+              </section>
+              <section className="space-y-3"><div className="flex items-center justify-between"><h3 className="text-xl font-bold">Your connection requests</h3><button type="button" onClick={()=>void loadMysteryData()} className="rounded-lg border border-white/15 px-3 py-2 text-xs">Refresh</button></div>
+                {mysteryRequests.length===0?<p className="rounded-xl border border-white/10 bg-[#111a2b] p-5 text-sm text-gray-400">No mystery requests yet.</p>:mysteryRequests.map(req=><article key={req.request_id} className="rounded-xl border border-white/10 bg-[#111a2b] p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">{req.direction==="received"?"Someone wants to connect with you":"Your request"}</p><span className="text-xs capitalize text-gray-400">{req.status}</span></div><p className="mt-1 text-xs text-gray-500">Shared interests: {req.shared_interests.join(", ")||"Not specified"}</p>{req.status==="pending"&&req.direction==="received"&&<div className="mt-3 flex gap-2"><button type="button" onClick={()=>void respondMysteryConnection(req.request_id,true)} disabled={Boolean(mysteryBusyId)} className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold disabled:opacity-50">Accept</button><button type="button" onClick={()=>void respondMysteryConnection(req.request_id,false)} disabled={Boolean(mysteryBusyId)} className="rounded-lg border border-white/15 px-4 py-2 text-xs disabled:opacity-50">Decline</button></div>}{req.status==="accepted"&&req.revealed_user_id&&<button type="button" onClick={()=>void openRevealedMysteryProfile(req.revealed_user_id!)} className="mt-3 rounded-lg border border-blue-500/30 px-4 py-2 text-xs text-blue-300 hover:bg-blue-500/10">View connected profile</button>}</article>)}
+              </section>
             </div>
           )}
 
