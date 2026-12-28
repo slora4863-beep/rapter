@@ -206,7 +206,7 @@ export default function HomePage() {
   const [parallelDrafts, setParallelDrafts] = useState<Record<string,string>>({});
   const [parallelParents, setParallelParents] = useState<Record<string,string>>({});
   const [parallelSaving, setParallelSaving] = useState(false);
-  const [museums, setMuseums] = useState<Array<{id:string;owner_id:string;title:string;description:string;created_at:string}>>([]);
+  const [museums, setMuseums] = useState<Array<{id:string;owner_id:string;title:string;description:string;created_at:string;is_private:boolean}>>([]);
   const [museumItems, setMuseumItems] = useState<Array<{id:string;museum_id:string;owner_id:string;title:string;description:string;image_url:string|null;content_type:"image"|"music"|"post";media_url:string|null;post_id:string|null;created_at:string;media_display_url?:string}>>([]);
   const [museumTitle, setMuseumTitle] = useState("");
   const [museumDescription, setMuseumDescription] = useState("");
@@ -1714,7 +1714,7 @@ export default function HomePage() {
     const museumDb = getMuseumDbClient(activeSession.access_token);
 
     const [{ data: rows, error: museumError }, { data: items, error: itemError }] = await Promise.all([
-      museumDb.from("rapter_digital_museums").select("id,owner_id,title,description,created_at").order("created_at", { ascending: false }),
+      museumDb.from("rapter_digital_museums").select("id,owner_id,title,description,created_at,is_private").order("created_at", { ascending: false }),
       museumDb.from("rapter_museum_items").select("id,museum_id,owner_id,title,description,image_url,content_type,media_url,post_id,created_at").order("created_at", { ascending: false }),
     ]);
     if (museumError || itemError) { setMessage("Could not load Digital Museums: " + (museumError?.message || itemError?.message)); return; }
@@ -1737,10 +1737,29 @@ export default function HomePage() {
     if (!activeSession) return;
     setMuseumSaving(true);
     const museumDb = getMuseumDbClient(activeSession.access_token);
-    const { error } = await museumDb.from("rapter_digital_museums").insert({ owner_id: activeSession.user.id, title, description: museumDescription.trim() });
+    const { error } = await museumDb.from("rapter_digital_museums").insert({ owner_id: activeSession.user.id, title, description: museumDescription.trim(), is_private: true });
     if (error) setMessage("Could not create museum: " + error.message);
     else { setMuseumTitle(""); setMuseumDescription(""); setMessage("Your Digital Museum has been created."); await loadMuseums(); }
     setMuseumSaving(false);
+  }
+
+  async function toggleMuseumPrivacy(museum: typeof museums[number]) {
+    const activeSession = await getMuseumSession();
+    if (!activeSession || museum.owner_id !== activeSession.user.id) return;
+    const nextPrivate = !museum.is_private;
+    const museumDb = getMuseumDbClient(activeSession.access_token);
+    const { error } = await museumDb
+      .from("rapter_digital_museums")
+      .update({ is_private: nextPrivate })
+      .eq("id", museum.id)
+      .eq("owner_id", activeSession.user.id);
+    if (error) {
+      setMessage("Could not update museum privacy: " + error.message);
+      return;
+    }
+    setMuseums(current => current.map(item => item.id === museum.id ? { ...item, is_private: nextPrivate } : item));
+    setMessage(nextPrivate ? "Your museum is now private." : "Your museum is now public to signed-in RAPTER users.");
+    await loadMuseums();
   }
 
   async function addMuseumItem(museumId: string) {
@@ -2431,7 +2450,7 @@ export default function HomePage() {
                     return (
                       <article key={museum.id} className="museum-gallery">
                         <div className="museum-gallery-header">
-                          <div><p className="museum-kicker">EXHIBITION HALL</p><h3 className="museum-gallery-title">{museum.title}</h3>{museum.description&&<p className="mt-2 max-w-2xl text-sm text-amber-100/65">{museum.description}</p>}</div>
+                          <div className="min-w-0 flex-1"><p className="museum-kicker">EXHIBITION HALL</p><h3 className="museum-gallery-title">{museum.title}</h3>{museum.description&&<p className="mt-2 max-w-2xl text-sm text-amber-100/65">{museum.description}</p>}{museum.owner_id===userId&&<div className="mt-3 flex flex-wrap items-center gap-3"><span className={`rounded-full border px-3 py-1 text-xs font-semibold ${museum.is_private?"border-amber-200/25 bg-amber-200/10 text-amber-100":"border-emerald-300/25 bg-emerald-300/10 text-emerald-200"}`}>{museum.is_private?"🔒 Private museum":"🌐 Public museum"}</span><button type="button" onClick={()=>void toggleMuseumPrivacy(museum)} disabled={museumSaving} className="rounded-lg border border-amber-200/20 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-100/10 disabled:opacity-50">{museum.is_private?"Make public":"Make private"}</button></div>}</div>
                           <div className="museum-counter"><strong>{items.length}</strong><span>/ 16<br/>EXHIBITS</span></div>
                         </div>
 
