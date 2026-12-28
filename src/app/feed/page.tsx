@@ -1789,6 +1789,25 @@ export default function HomePage() {
     setMuseumSaving(false);
   }
 
+  async function removeMuseumExhibit(item: typeof museumItems[number]) {
+    const activeSession = await getMuseumSession();
+    if (!activeSession || item.owner_id !== activeSession.user.id) return;
+    const confirmed = window.confirm(`Remove "${item.title}" from this museum? This cannot be undone.`);
+    if (!confirmed) return;
+    const museumDb = getMuseumDbClient(activeSession.access_token);
+    const { error } = await museumDb.from("rapter_museum_items").delete().eq("id", item.id).eq("owner_id", activeSession.user.id);
+    if (error) { setMessage("Could not remove exhibit: " + error.message); return; }
+    const storedPath = item.media_url || item.image_url || "";
+    if (storedPath && !storedPath.startsWith("http://") && !storedPath.startsWith("https://")) {
+      const bucket = item.content_type === "music" ? "rapter-audio" : BUCKET;
+      const { error: storageError } = await supabase.storage.from(bucket).remove([storedPath]);
+      if (storageError) console.warn("Exhibit removed from museum, but stored media cleanup failed:", storageError.message);
+    }
+    setMuseumItems(old => old.filter(existing => existing.id !== item.id));
+    setExpandedMuseumExhibit(current => current?.museumId === item.museum_id ? null : current);
+    setMessage("Exhibit removed from your museum.");
+  }
+
   async function sharePostToMuseum(postId: string, museumId: string) {
     const activeSession = await getMuseumSession();
     if (!activeSession) return;
@@ -2441,7 +2460,7 @@ export default function HomePage() {
                                   </div>
                                   <span className="museum-glass-shine"/>
                                 </div>
-                                <figcaption className="museum-caption"><span className="museum-object-number">EXHIBIT {String(index+1).padStart(2,"0")}</span><h4>{item.title}</h4>{item.description&&<p>{item.description}</p>}<span className="museum-type">{kind.toUpperCase()}</span></figcaption>
+                                <figcaption className="museum-caption"><span className="museum-object-number">EXHIBIT {String(index+1).padStart(2,"0")}</span><h4>{item.title}</h4>{item.description&&<p>{item.description}</p>}<span className="museum-type">{kind.toUpperCase()}</span>{museum.owner_id===userId&&<button type="button" onClick={event=>{event.stopPropagation();void removeMuseumExhibit(item);}} className="museum-remove-exhibit" aria-label={`Remove ${item.title} from museum`}>Remove exhibit</button>}</figcaption>
                               </figure>
                             );
                           })}
