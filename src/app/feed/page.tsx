@@ -70,6 +70,26 @@ type CommunityDiscussion = { id: string; community_id: string; author_id: string
 
 const BUCKET = "rapter-media";
 
+// Convert common file-sharing links into URLs that point at the actual media file.
+function getMuseumMediaUrl(value: string): string {
+  const raw = value.trim();
+  try {
+    const url = new URL(raw);
+    if (url.hostname === "drive.google.com") {
+      const fileId = url.pathname.match(/\\/file\\/d\\/([^/]+)/)?.[1] || url.searchParams.get("id");
+      if (fileId) return `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`;
+    }
+    if (url.hostname === "dropbox.com" || url.hostname === "www.dropbox.com") {
+      url.searchParams.set("raw", "1");
+      url.searchParams.delete("dl");
+      return url.toString();
+    }
+    return url.toString();
+  } catch {
+    return raw;
+  }
+}
+
 // Generate temporary URLs for profile pictures stored in the private bucket.
 async function addAvatarUrls(items: Profile[]): Promise<Profile[]> {
   return Promise.all(items.map(async (person) => {
@@ -189,6 +209,7 @@ export default function HomePage() {
   const [museumDescription, setMuseumDescription] = useState("");
   const [museumItemDrafts, setMuseumItemDrafts] = useState<Record<string,{title:string;description:string;content_type:"image"|"music"|"post";media_url:string;post_id:string}>>({});
   const [museumSaving, setMuseumSaving] = useState(false);
+  const [brokenMuseumMediaIds, setBrokenMuseumMediaIds] = useState<string[]>([]);
 
 
   const discoverPosts = useMemo(() => {
@@ -1709,9 +1730,9 @@ export default function HomePage() {
     const { error } = await supabase.from("rapter_museum_items").insert({
       museum_id: museumId, owner_id: activeSession.user.id, title: draft.title.trim(),
       description: draft.description.trim(), content_type: draft.content_type,
-      media_url: draft.content_type === "post" ? null : draft.media_url.trim(),
+      media_url: draft.content_type === "post" ? null : getMuseumMediaUrl(draft.media_url),
       post_id: draft.content_type === "post" ? draft.post_id : null,
-      image_url: draft.content_type === "image" ? draft.media_url.trim() : null,
+      image_url: draft.content_type === "image" ? getMuseumMediaUrl(draft.media_url) : null,
     });
     if (error) setMessage("Could not add exhibit: " + error.message);
     else { setMuseumItemDrafts(old => ({ ...old, [museumId]: { title: "", description: "", content_type: "image", media_url: "", post_id: "" } })); setMessage("Exhibit added to your museum."); await loadMuseums(); }
@@ -2334,7 +2355,7 @@ export default function HomePage() {
                                   <div className="museum-frame-inner">
                                     {kind==="post" ? (
                                       <div className="museum-post-art">
-                                        {linkedPost?.image_url&&<img src={linkedPost.image_url} alt={item.title} className="museum-art-image"/>}
+                                        {linkedPost?.image_url&&<img src={linkedPost.image_url} alt={item.title} referrerPolicy="no-referrer" loading="lazy" decoding="async" className="museum-art-image"/>}
                                         {linkedPost?.content&&<p className="museum-post-copy">{linkedPost.content}</p>}
                                         {linkedPost?.audio_url&&<audio controls preload="none" src={linkedPost.audio_url} className="w-full"/>}
                                         {!linkedPost&&<p className="text-sm text-amber-100/60">This linked post is no longer available.</p>}
@@ -2342,7 +2363,7 @@ export default function HomePage() {
                                     ) : kind==="music" ? (
                                       <div className="museum-music-art"><span className="museum-music-disc">♫</span><p className="mt-4 text-xs tracking-[0.28em] text-amber-100/55">SOUND EXHIBIT</p>{item.media_url&&<audio controls preload="none" src={item.media_url} className="mt-4 w-full"/>}</div>
                                     ) : item.media_url||item.image_url ? (
-                                      <img src={item.media_url||item.image_url||""} alt={item.title} className="museum-art-image"/>
+                                      brokenMuseumMediaIds.includes(item.id) ? <div className="museum-empty-art"><span>◇</span><p>IMAGE COULD NOT LOAD</p><a href={item.media_url||item.image_url||""} target="_blank" rel="noreferrer" className="mt-3 text-xs underline text-amber-100">Open image link</a></div> : <img src={item.media_url||item.image_url||""} alt={item.title} referrerPolicy="no-referrer" loading="lazy" decoding="async" onError={()=>setBrokenMuseumMediaIds(old=>old.includes(item.id)?old:[...old,item.id])} className="museum-art-image"/>
                                     ) : (
                                       <div className="museum-empty-art"><span>✧</span><p>CURATED OBJECT</p></div>
                                     )}
@@ -2366,7 +2387,7 @@ export default function HomePage() {
                                 {draft.content_type==="post" ? (
                                   <select value={draft.post_id} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,post_id:e.target.value}}))} aria-label="Choose a RAPTER post" className="museum-input sm:col-span-2"><option value="">Choose one of your loaded RAPTER posts</option>{posts.filter(post=>post.user_id===userId).map(post=><option key={post.id} value={post.id}>{(post.content||"Post").slice(0,90)}</option>)}</select>
                                 ) : (
-                                  <input value={draft.media_url} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,media_url:e.target.value.slice(0,1000)}}))} placeholder={draft.content_type==="music"?"Audio file URL (https://)":"Image URL (https://)"} aria-label={draft.content_type==="music"?"Audio URL":"Image URL"} className="museum-input sm:col-span-2"/>
+                                  <input value={draft.media_url} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,media_url:e.target.value.slice(0,1000)}}))} placeholder={draft.content_type==="music"?"Direct audio file URL (https://)":"Direct image file URL (https://)"} aria-label={draft.content_type==="music"?"Audio URL":"Image URL"} className="museum-input sm:col-span-2"/><p className="sm:col-span-2 -mt-1 text-xs leading-relaxed text-amber-100/55">{draft.content_type==="music"?"Use a direct audio-file link.":"Use a direct image-file link ending in .jpg, .png, .webp, or a public image-host link. A product page or webpage URL is not an image file. Google Drive and Dropbox share links are converted automatically when possible."}</p>
                                 )}
                                 <button type="button" onClick={()=>void addMuseumItem(museum.id)} disabled={museumSaving||!draft.title.trim()||(draft.content_type==="post"?!draft.post_id:!draft.media_url.trim())} className="museum-action sm:col-span-2">{museumSaving?"Saving exhibit...":"Place exhibit in gallery"}</button>
                               </div>
