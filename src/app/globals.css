@@ -370,10 +370,10 @@ main.min-h-screen aside {
 /* Digital Museum exhibit motion and immersive viewer */
 @keyframes museum-exhibit-float {
   0%, 100% { transform: translateY(0) rotateX(0deg); }
-  50% { transform: translateY(-7px) rotateX(1deg); }
+  50% { transform: translateY(-13px) rotateX(1.5deg); }
 }
 .museum-exhibit {
-  animation: museum-exhibit-float 5.8s ease-in-out infinite;
+  animation: museum-exhibit-float 3.8s ease-in-out infinite;
   transform-origin: center bottom;
 }
 .museum-exhibit:nth-child(2n) { animation-delay: -1.7s; }
@@ -403,3 +403,17 @@ main.min-h-screen aside {
   .museum-exhibit { animation: none; }
   .museum-glass, .museum-viewer-arrow { transition: none; }
 }
+
+.museum-remove-exhibit {
+  display: inline-flex;
+  margin-top: .65rem;
+  border: 1px solid rgba(248,113,113,.32);
+  border-radius: 999px;
+  padding: .35rem .8rem;
+  color: #fecaca;
+  background: rgba(127,29,29,.2);
+  font-size: .7rem;
+  letter-spacing: .04em;
+  transition: background .2s ease, border-color .2s ease;
+}
+.museum-remove-exhibit:hover { background: rgba(127,29,29,.42); border-color: rgba(248,113,113,.7); }
