@@ -184,10 +184,10 @@ export default function HomePage() {
   const [parallelParents, setParallelParents] = useState<Record<string,string>>({});
   const [parallelSaving, setParallelSaving] = useState(false);
   const [museums, setMuseums] = useState<Array<{id:string;owner_id:string;title:string;description:string;created_at:string}>>([]);
-  const [museumItems, setMuseumItems] = useState<Array<{id:string;museum_id:string;owner_id:string;title:string;description:string;image_url:string|null;created_at:string}>>([]);
+  const [museumItems, setMuseumItems] = useState<Array<{id:string;museum_id:string;owner_id:string;title:string;description:string;image_url:string|null;content_type:"image"|"music"|"post";media_url:string|null;post_id:string|null;created_at:string}>>([]);
   const [museumTitle, setMuseumTitle] = useState("");
   const [museumDescription, setMuseumDescription] = useState("");
-  const [museumItemDrafts, setMuseumItemDrafts] = useState<Record<string,{title:string;description:string;image_url:string}>>({});
+  const [museumItemDrafts, setMuseumItemDrafts] = useState<Record<string,{title:string;description:string;content_type:"image"|"music"|"post";media_url:string;post_id:string}>>({});
   const [museumSaving, setMuseumSaving] = useState(false);
 
 
@@ -1671,7 +1671,7 @@ export default function HomePage() {
 
     const [{ data: rows, error: museumError }, { data: items, error: itemError }] = await Promise.all([
       supabase.from("rapter_digital_museums").select("id,owner_id,title,description,created_at").order("created_at", { ascending: false }),
-      supabase.from("rapter_museum_items").select("id,museum_id,owner_id,title,description,image_url,created_at").order("created_at", { ascending: false }),
+      supabase.from("rapter_museum_items").select("id,museum_id,owner_id,title,description,image_url,content_type,media_url,post_id,created_at").order("created_at", { ascending: false }),
     ]);
     if (museumError || itemError) { setMessage("Could not load Digital Museums: " + (museumError?.message || itemError?.message)); return; }
     setMuseums((rows ?? []) as typeof museums);
@@ -1689,16 +1689,22 @@ export default function HomePage() {
   }
 
   async function addMuseumItem(museumId: string) {
-    const draft = museumItemDrafts[museumId] ?? { title: "", description: "", image_url: "" };
+    const draft = museumItemDrafts[museumId] ?? { title: "", description: "", content_type: "image" as const, media_url: "", post_id: "" };
+    const existingCount = museumItems.filter(item => item.museum_id === museumId).length;
+    if (existingCount >= 16) { setMessage("This museum already has all 16 exhibit spaces filled."); return; }
     if (!draft.title.trim()) { setMessage("Add an exhibit title."); return; }
-    if (draft.image_url.trim() && !/^https:\/\//i.test(draft.image_url.trim())) { setMessage("Exhibit image links must start with https://."); return; }
+    if (draft.content_type === "post" && !draft.post_id) { setMessage("Choose a RAPTER post for this exhibit."); return; }
+    if (draft.content_type !== "post" && !/^https:\/\//i.test(draft.media_url.trim())) { setMessage("Add a valid HTTPS media URL."); return; }
     setMuseumSaving(true);
     const { error } = await supabase.from("rapter_museum_items").insert({
       museum_id: museumId, owner_id: userId, title: draft.title.trim(),
-      description: draft.description.trim(), image_url: draft.image_url.trim() || null,
+      description: draft.description.trim(), content_type: draft.content_type,
+      media_url: draft.content_type === "post" ? null : draft.media_url.trim(),
+      post_id: draft.content_type === "post" ? draft.post_id : null,
+      image_url: draft.content_type === "image" ? draft.media_url.trim() : null,
     });
     if (error) setMessage("Could not add exhibit: " + error.message);
-    else { setMuseumItemDrafts(old => ({ ...old, [museumId]: { title: "", description: "", image_url: "" } })); setMessage("Exhibit added to your museum."); await loadMuseums(); }
+    else { setMuseumItemDrafts(old => ({ ...old, [museumId]: { title: "", description: "", content_type: "image", media_url: "", post_id: "" } })); setMessage("Exhibit added to your museum."); await loadMuseums(); }
     setMuseumSaving(false);
   }
 
@@ -2271,25 +2277,97 @@ export default function HomePage() {
           )}
 
           {section === "Digital Museums" && (
-            <div className="space-y-6">
-              <div><h2 className="text-3xl font-bold">▧ Digital Museums</h2><p className="mt-2 text-sm text-gray-400">Create a collection around a passion, a topic, or things worth preserving. Build your own exhibit space.</p></div>
-              <section className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
-                <h3 className="font-bold">Create a museum</h3>
-                <input value={museumTitle} onChange={e=>setMuseumTitle(e.target.value.slice(0,100))} maxLength={100} placeholder="Museum name" className="mt-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm"/>
-                <textarea value={museumDescription} onChange={e=>setMuseumDescription(e.target.value.slice(0,500))} maxLength={500} rows={2} placeholder="What is this museum about?" className="mt-3 w-full rounded-xl border border-white/10 bg-[#080d19] p-3 text-sm"/>
-                <button type="button" onClick={()=>void createMuseum()} disabled={museumSaving||!museumTitle.trim()} className="mt-3 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold disabled:opacity-50">{museumSaving?"Creating...":"Create museum"}</button>
+            <div className="museum-world space-y-7">
+              <header className="museum-hero">
+                <div className="museum-lamp museum-lamp-left" />
+                <div className="museum-lamp museum-lamp-right" />
+                <p className="museum-kicker">RAPTER · CURATED COLLECTIONS</p>
+                <h2 className="museum-heading">The Digital Museum</h2>
+                <p className="museum-subtitle">A quiet place for remarkable images, music and stories. Every collection has 16 exhibit spaces.</p>
+              </header>
+
+              <section className="museum-create-panel">
+                <div>
+                  <p className="museum-kicker">NEW COLLECTION</p>
+                  <h3 className="text-xl font-semibold text-amber-50">Open a new gallery</h3>
+                  <p className="mt-1 text-sm text-amber-100/60">Give your museum a name and a theme.</p>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1.5fr_auto]">
+                  <input value={museumTitle} onChange={e=>setMuseumTitle(e.target.value.slice(0,100))} maxLength={100} placeholder="Museum name" aria-label="Museum name" className="museum-input"/>
+                  <input value={museumDescription} onChange={e=>setMuseumDescription(e.target.value.slice(0,500))} maxLength={500} placeholder="Gallery theme or description" aria-label="Museum description" className="museum-input"/>
+                  <button type="button" onClick={()=>void createMuseum()} disabled={museumSaving||!museumTitle.trim()} className="museum-action">{museumSaving?"Creating...":"Create museum"}</button>
+                </div>
               </section>
-              <div className="grid gap-4">
-                {museums.length===0?<p className="rounded-xl border border-white/10 bg-[#111a2b] p-6 text-center text-sm text-gray-400">No museums yet. Create the first collection.</p>:museums.map(museum=>{
-                  const items=museumItems.filter(item=>item.museum_id===museum.id);
-                  const draft=museumItemDrafts[museum.id]??{title:"",description:"",image_url:""};
-                  return <article key={museum.id} className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
-                    <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-xl font-bold">{museum.title}</h3>{museum.description&&<p className="mt-1 text-sm text-gray-400">{museum.description}</p>}</div><span className="rounded-full bg-blue-500/10 px-3 py-1 text-xs text-blue-300">{items.length} exhibits</span></div>
-                    {items.length>0&&<div className="mt-4 grid gap-3 sm:grid-cols-2">{items.map(item=><div key={item.id} className="overflow-hidden rounded-xl border border-white/10 bg-[#080d19]">{item.image_url&&<img src={item.image_url} alt={item.title} className="max-h-56 w-full object-cover"/>}<div className="p-3"><h4 className="font-semibold">{item.title}</h4>{item.description&&<p className="mt-1 whitespace-pre-wrap text-sm text-gray-400">{item.description}</p>}</div></div>)}</div>}
-                    {museum.owner_id===userId&&<div className="mt-5 border-t border-white/10 pt-4"><h4 className="text-sm font-semibold">Add an exhibit</h4><input value={draft.title} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,title:e.target.value.slice(0,100)}}))} maxLength={100} placeholder="Exhibit title" className="mt-3 w-full rounded-lg border border-white/10 bg-[#080d19] p-3 text-sm"/><textarea value={draft.description} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,description:e.target.value.slice(0,1000)}}))} maxLength={1000} rows={2} placeholder="Description" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-3 text-sm"/><input value={draft.image_url} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,image_url:e.target.value.slice(0,1000)}}))} placeholder="Image URL (optional, https://)" className="mt-2 w-full rounded-lg border border-white/10 bg-[#080d19] p-3 text-sm"/><button type="button" onClick={()=>void addMuseumItem(museum.id)} disabled={museumSaving||!draft.title.trim()} className="mt-3 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold disabled:opacity-50">{museumSaving?"Saving...":"Add exhibit"}</button></div>}
-                  </article>;
-                })}
-              </div>
+
+              {museums.length===0 ? (
+                <div className="museum-empty"><span className="text-4xl">◇</span><p className="mt-3 font-semibold text-amber-50">The gallery is waiting for its first collection</p><p className="mt-1 text-sm text-amber-100/55">Create a museum to begin curating exhibits.</p></div>
+              ) : (
+                <div className="space-y-8">
+                  {museums.map(museum=>{
+                    const items=museumItems.filter(item=>item.museum_id===museum.id);
+                    const draft=museumItemDrafts[museum.id]??{title:"",description:"",content_type:"image" as const,media_url:"",post_id:""};
+                    const full=items.length>=16;
+                    return (
+                      <article key={museum.id} className="museum-gallery">
+                        <div className="museum-gallery-header">
+                          <div><p className="museum-kicker">EXHIBITION HALL</p><h3 className="museum-gallery-title">{museum.title}</h3>{museum.description&&<p className="mt-2 max-w-2xl text-sm text-amber-100/65">{museum.description}</p>}</div>
+                          <div className="museum-counter"><strong>{items.length}</strong><span>/ 16<br/>EXHIBITS</span></div>
+                        </div>
+
+                        <div className="museum-wall">
+                          {items.length===0 ? <div className="museum-empty col-span-full"><p className="font-semibold text-amber-50">No exhibits displayed yet</p><p className="mt-1 text-sm text-amber-100/55">The first piece will light up this hall.</p></div> : items.map((item,index)=>{
+                            const linkedPost= item.content_type==="post" ? posts.find(post=>post.id===item.post_id) : undefined;
+                            const kind=item.content_type || "image";
+                            return (
+                              <figure key={item.id} className="museum-exhibit">
+                                <div className="museum-glass">
+                                  <div className="museum-frame-inner">
+                                    {kind==="post" ? (
+                                      <div className="museum-post-art">
+                                        {linkedPost?.image_url&&<img src={linkedPost.image_url} alt={item.title} className="museum-art-image"/>}
+                                        {linkedPost?.content&&<p className="museum-post-copy">{linkedPost.content}</p>}
+                                        {linkedPost?.audio_url&&<audio controls preload="none" src={linkedPost.audio_url} className="w-full"/>}
+                                        {!linkedPost&&<p className="text-sm text-amber-100/60">This linked post is no longer available.</p>}
+                                      </div>
+                                    ) : kind==="music" ? (
+                                      <div className="museum-music-art"><span className="museum-music-disc">♫</span><p className="mt-4 text-xs tracking-[0.28em] text-amber-100/55">SOUND EXHIBIT</p>{item.media_url&&<audio controls preload="none" src={item.media_url} className="mt-4 w-full"/>}</div>
+                                    ) : item.media_url||item.image_url ? (
+                                      <img src={item.media_url||item.image_url||""} alt={item.title} className="museum-art-image"/>
+                                    ) : (
+                                      <div className="museum-empty-art"><span>✧</span><p>CURATED OBJECT</p></div>
+                                    )}
+                                  </div>
+                                  <span className="museum-glass-shine"/>
+                                </div>
+                                <figcaption className="museum-caption"><span className="museum-object-number">EXHIBIT {String(index+1).padStart(2,"0")}</span><h4>{item.title}</h4>{item.description&&<p>{item.description}</p>}<span className="museum-type">{kind.toUpperCase()}</span></figcaption>
+                              </figure>
+                            );
+                          })}
+                        </div>
+
+                        {museum.owner_id===userId&&(
+                          <div className="museum-curator">
+                            <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-semibold text-amber-50">Curator desk</h4><p className="mt-1 text-xs text-amber-100/55">Add an image, a music piece, or a RAPTER post as an exhibit.</p></div><span className="text-xs text-amber-100/60">{16-items.length} spaces remaining</span></div>
+                            {full ? <p className="mt-4 rounded-xl border border-amber-200/15 bg-black/20 p-4 text-sm text-amber-100/70">This gallery is full. All 16 exhibit spaces are occupied.</p> : (
+                              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                                <input value={draft.title} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,title:e.target.value.slice(0,100)}}))} maxLength={100} placeholder="Exhibit title" aria-label="Exhibit title" className="museum-input"/>
+                                <select value={draft.content_type} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,content_type:e.target.value as "image"|"music"|"post",media_url:"",post_id:""}}))} aria-label="Exhibit type" className="museum-input"><option value="image">Image</option><option value="music">Music / audio</option><option value="post">RAPTER post</option></select>
+                                <textarea value={draft.description} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,description:e.target.value.slice(0,1000)}}))} maxLength={1000} rows={2} placeholder="Exhibit note or description" aria-label="Exhibit description" className="museum-input sm:col-span-2"/>
+                                {draft.content_type==="post" ? (
+                                  <select value={draft.post_id} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,post_id:e.target.value}}))} aria-label="Choose a RAPTER post" className="museum-input sm:col-span-2"><option value="">Choose one of your loaded RAPTER posts</option>{posts.filter(post=>post.user_id===userId).map(post=><option key={post.id} value={post.id}>{(post.content||"Post").slice(0,90)}</option>)}</select>
+                                ) : (
+                                  <input value={draft.media_url} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,media_url:e.target.value.slice(0,1000)}}))} placeholder={draft.content_type==="music"?"Audio file URL (https://)":"Image URL (https://)"} aria-label={draft.content_type==="music"?"Audio URL":"Image URL"} className="museum-input sm:col-span-2"/>
+                                )}
+                                <button type="button" onClick={()=>void addMuseumItem(museum.id)} disabled={museumSaving||!draft.title.trim()||(draft.content_type==="post"?!draft.post_id:!draft.media_url.trim())} className="museum-action sm:col-span-2">{museumSaving?"Saving exhibit...":"Place exhibit in gallery"}</button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
