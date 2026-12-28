@@ -207,6 +207,9 @@ export default function HomePage() {
   const [parallelParents, setParallelParents] = useState<Record<string,string>>({});
   const [parallelSaving, setParallelSaving] = useState(false);
   const [museums, setMuseums] = useState<Array<{id:string;owner_id:string;title:string;description:string;created_at:string;is_private:boolean}>>([]);
+  const [museumTab, setMuseumTab] = useState<"discover" | "mine">("discover");
+  const [museumSearch, setMuseumSearch] = useState("");
+  const [selectedMuseumId, setSelectedMuseumId] = useState<string | null>(null);
   const [museumItems, setMuseumItems] = useState<Array<{id:string;museum_id:string;owner_id:string;title:string;description:string;image_url:string|null;content_type:"image"|"music"|"post";media_url:string|null;post_id:string|null;created_at:string;media_display_url?:string}>>([]);
   const [museumTitle, setMuseumTitle] = useState("");
   const [museumDescription, setMuseumDescription] = useState("");
@@ -218,6 +221,12 @@ export default function HomePage() {
   const [sharingToMuseum, setSharingToMuseum] = useState(false);
   const [brokenMuseumMediaIds, setBrokenMuseumMediaIds] = useState<string[]>([]);
 
+
+  const visibleMuseums = useMemo(() => museums.filter((museum) => {
+    const matchesTab = museumTab === "discover" ? !museum.is_private : museum.owner_id === userId;
+    const matchesSearch = !museumSearch.trim() || `${museum.title} ${museum.description}`.toLowerCase().includes(museumSearch.trim().toLowerCase());
+    return matchesTab && matchesSearch && (!selectedMuseumId || museum.id === selectedMuseumId);
+  }), [museums, museumTab, museumSearch, selectedMuseumId, userId]);
 
   const discoverPosts = useMemo(() => {
     if (posts.length <= 12) return posts;
@@ -2426,24 +2435,65 @@ export default function HomePage() {
                 <p className="museum-subtitle">A quiet place for remarkable images, music and stories. Every collection has 16 exhibit spaces.</p>
               </header>
 
-              <section className="museum-create-panel">
-                <div>
-                  <p className="museum-kicker">NEW COLLECTION</p>
-                  <h3 className="text-xl font-semibold text-amber-50">Open a new gallery</h3>
-                  <p className="mt-1 text-sm text-amber-100/60">Give your museum a name and a theme.</p>
+              <div className="museum-browser">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="museum-kicker">EXPLORE THE COLLECTIONS</p>
+                    <h3 className="font-serif text-2xl text-amber-50">Museum gallery</h3>
+                    <p className="mt-1 text-sm text-amber-100/55">Discover public collections from across RAPTER, or manage your own.</p>
+                  </div>
+                  <div className="flex rounded-xl border border-amber-100/15 bg-black/20 p-1">
+                    <button type="button" onClick={()=>{setMuseumTab("discover");setSelectedMuseumId(null);}} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${museumTab==="discover"?"bg-amber-100/15 text-amber-50":"text-amber-100/55 hover:text-amber-50"}`}>Discover</button>
+                    <button type="button" onClick={()=>{setMuseumTab("mine");setSelectedMuseumId(null);}} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${museumTab==="mine"?"bg-amber-100/15 text-amber-50":"text-amber-100/55 hover:text-amber-50"}`}>My Museums</button>
+                  </div>
                 </div>
-                <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1.5fr_auto]">
-                  <input value={museumTitle} onChange={e=>setMuseumTitle(e.target.value.slice(0,100))} maxLength={100} placeholder="Museum name" aria-label="Museum name" className="museum-input"/>
-                  <input value={museumDescription} onChange={e=>setMuseumDescription(e.target.value.slice(0,500))} maxLength={500} placeholder="Gallery theme or description" aria-label="Museum description" className="museum-input"/>
-                  <button type="button" onClick={()=>void createMuseum()} disabled={museumSaving||!museumTitle.trim()} className="museum-action">{museumSaving?"Creating...":"Create museum"}</button>
-                </div>
-              </section>
+                <input value={museumSearch} onChange={event=>setMuseumSearch(event.target.value)} placeholder="Search museums by title or theme..." aria-label="Search museums" className="museum-input mt-4 w-full"/>
+              </div>
 
-              {museums.length===0 ? (
-                <div className="museum-empty"><span className="text-4xl">◇</span><p className="mt-3 font-semibold text-amber-50">The gallery is waiting for its first collection</p><p className="mt-1 text-sm text-amber-100/55">Create a museum to begin curating exhibits.</p></div>
+              {museumTab==="discover" && !selectedMuseumId && (
+                <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {visibleMuseums.map(museum=>{
+                    const items=museumItems.filter(item=>item.museum_id===museum.id);
+                    const first=items[0];
+                    const linked=first?.content_type==="post"?posts.find(post=>post.id===first.post_id):undefined;
+                    const cover=linked?.image_url || first?.media_display_url || first?.media_url || first?.image_url || "";
+                    return <button key={museum.id} type="button" onClick={()=>setSelectedMuseumId(museum.id)} className="group overflow-hidden rounded-2xl border border-amber-100/15 bg-[#17120d]/90 text-left transition hover:-translate-y-1 hover:border-amber-200/40 hover:shadow-[0_18px_50px_rgba(0,0,0,.35)]">
+                      <div className="relative flex h-44 items-center justify-center overflow-hidden bg-gradient-to-br from-[#59432a] via-[#241b12] to-[#100d09]">
+                        {cover ? <img src={cover} alt="" loading="lazy" className="h-full w-full object-cover opacity-80 transition duration-500 group-hover:scale-105"/> : <div className="text-center text-5xl text-amber-100/50">{first?.content_type==="music"?"♫":"◇"}</div>}
+                        <span className="absolute right-3 top-3 rounded-full border border-emerald-200/25 bg-black/60 px-3 py-1 text-[10px] font-semibold tracking-wider text-emerald-100">PUBLIC</span>
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent p-4 pt-12"><p className="museum-kicker">COLLECTION · {items.length}/16 EXHIBITS</p><h4 className="font-serif text-xl text-amber-50">{museum.title}</h4></div>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 p-4"><p className="line-clamp-2 min-h-10 flex-1 text-sm text-amber-100/60">{museum.description || "A curated RAPTER collection."}</p><span className="shrink-0 text-sm font-semibold text-amber-200">Explore →</span></div>
+                    </button>;
+                  })}
+                  {visibleMuseums.length===0 && <div className="museum-empty sm:col-span-2 xl:col-span-3"><span className="text-4xl">◇</span><p className="mt-3 font-semibold text-amber-50">No public museums found</p><p className="mt-1 text-sm text-amber-100/55">{museumSearch.trim()?"Try another search.":"When someone makes a museum public, it will appear here."}</p></div>}
+                </section>
+              )}
+
+              {museumTab==="mine" && (
+                <section className="museum-create-panel">
+                  <div>
+                    <p className="museum-kicker">NEW COLLECTION</p>
+                    <h3 className="text-xl font-semibold text-amber-50">Open a new gallery</h3>
+                    <p className="mt-1 text-sm text-amber-100/60">New museums start private. You can make one public whenever it is ready.</p>
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1.5fr_auto]">
+                    <input value={museumTitle} onChange={e=>setMuseumTitle(e.target.value.slice(0,100))} maxLength={100} placeholder="Museum name" aria-label="Museum name" className="museum-input"/>
+                    <input value={museumDescription} onChange={e=>setMuseumDescription(e.target.value.slice(0,500))} maxLength={500} placeholder="Gallery theme or description" aria-label="Museum description" className="museum-input"/>
+                    <button type="button" onClick={()=>void createMuseum()} disabled={museumSaving||!museumTitle.trim()} className="museum-action">{museumSaving?"Creating...":"Create museum"}</button>
+                  </div>
+                </section>
+              )}
+
+              {selectedMuseumId && (
+                <button type="button" onClick={()=>setSelectedMuseumId(null)} className="rounded-xl border border-amber-100/15 px-4 py-2 text-sm text-amber-100/80 transition hover:bg-amber-100/10">← Back to {museumTab==="discover"?"all public museums":"My Museums"}</button>
+              )}
+
+              {visibleMuseums.length===0 ? (
+                <div className="museum-empty"><span className="text-4xl">◇</span><p className="mt-3 font-semibold text-amber-50">{museumTab==="mine"?"You have not created a museum yet":"No museum collections to display"}</p><p className="mt-1 text-sm text-amber-100/55">{museumTab==="mine"?"Create your first museum above.":"Public museums will appear here when their owners publish them."}</p></div>
               ) : (
                 <div className="space-y-8">
-                  {museums.map(museum=>{
+                  {visibleMuseums.map(museum=>{
                     const items=museumItems.filter(item=>item.museum_id===museum.id);
                     const draft=museumItemDrafts[museum.id]??{title:"",description:"",content_type:"image" as const,media_url:"",post_id:""};
                     const full=items.length>=16;
