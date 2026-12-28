@@ -77,7 +77,9 @@ function getMuseumMediaUrl(value: string): string {
   try {
     const url = new URL(raw);
     if (url.hostname === "drive.google.com") {
-      const fileId = url.pathname.match(/\\/file\\/d\\/([^/]+)/)?.[1] || url.searchParams.get("id");
+      const pathParts = url.pathname.split("/").filter(Boolean);
+      const fileIndex = pathParts.indexOf("d");
+      const fileId = (fileIndex >= 0 ? pathParts[fileIndex + 1] : null) || url.searchParams.get("id");
       if (fileId) return `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`;
     }
     if (url.hostname === "dropbox.com" || url.hostname === "www.dropbox.com") {
