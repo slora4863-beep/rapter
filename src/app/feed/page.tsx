@@ -2036,8 +2036,29 @@ export default function HomePage() {
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 xl:grid-cols-[210px_minmax(0,1fr)_250px]">
-        <aside>
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-[70] hidden max-[639px]:block">
+          <button type="button" aria-label="Close navigation menu" onClick={() => setMobileMenuOpen(false)} className="absolute inset-0 h-full w-full bg-black/70" />
+          <aside className="absolute inset-y-0 left-0 flex w-[min(84vw,340px)] flex-col overflow-y-auto border-r border-white/10 bg-[#0d1222] px-4 pb-8 pt-5 shadow-2xl">
+            <div className="mb-6 flex items-center justify-between"><span className="text-xl font-black tracking-[0.16em] text-blue-400">RAPTER</span><button type="button" aria-label="Close menu" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 text-2xl text-gray-300 hover:bg-white/10">×</button></div>
+            <div className="mb-5 flex items-center gap-3 border-b border-white/10 pb-5">
+              {profile?.avatar_url ? <img src={profile.avatar_url} alt="" className="h-12 w-12 rounded-full object-cover" /> : <span className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600/20 text-lg font-bold text-blue-300">{(displayName || email).charAt(0).toUpperCase()}</span>}
+              <div className="min-w-0"><p className="truncate font-semibold">{displayName || "RAPTER member"}</p><p className="truncate text-xs text-gray-400">{username ? "@" + username : email}</p></div>
+            </div>
+            <nav className="flex flex-col gap-1">
+              {["Home","Create Post","Search Users","Trending Posts","Profile","History","Communities","Messages","Activity","Parallel Lives","Digital Museums","Time Capsule","Mystery Connections","Settings"].map((item) => (
+                <button key={item} type="button" onClick={() => { setMessage(""); setSection(item); setMobileMenuOpen(false); }} className={"w-full rounded-xl px-4 py-3 text-left text-sm font-medium " + (section === item ? "bg-blue-600/20 text-blue-300" : "text-gray-300 hover:bg-white/5")}>
+                  <span className="mr-3 inline-block w-5 text-center text-base">{item === "Home" ? "⌂" : item === "Create Post" ? "＋" : item === "Search Users" ? "⌕" : item === "Trending Posts" ? "↗" : item === "Profile" ? "◉" : item === "History" ? "↺" : item === "Communities" ? "◇" : item === "Messages" ? "✉" : item === "Activity" ? "♧" : item === "Parallel Lives" ? "⑂" : item === "Digital Museums" ? "▧" : item === "Time Capsule" ? "⌛" : item === "Mystery Connections" ? "✧" : "⚙"}</span>{item}
+                </button>
+              ))}
+            </nav>
+            <button type="button" onClick={() => { setMobileMenuOpen(false); void handleLogout(); }} className="mt-6 rounded-xl border border-white/10 px-4 py-3 text-left text-sm text-gray-300 hover:bg-white/5">↪ Log out</button>
+          </aside>
+        </div>
+      )}
+
+      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 pb-24 max-[639px]:px-3 max-[639px]:pt-4 xl:grid-cols-[210px_minmax(0,1fr)_250px]">
+        <aside className="max-[639px]:hidden">
           <nav className="flex gap-2 overflow-x-auto pb-2 xl:sticky xl:top-24 xl:block xl:space-y-2">
             {[
               "Home",
@@ -3500,6 +3521,20 @@ export default function HomePage() {
           </div>
         );
       })()}
+      <nav aria-label="Quick navigation" className="fixed inset-x-0 bottom-0 z-50 hidden border-t border-white/10 bg-[#0b1020]/95 px-1 pb-[max(.4rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur-xl max-[639px]:grid grid-cols-5">
+        {[
+          { label: "Home", icon: "⌂", target: "Home" },
+          { label: "Search", icon: "⌕", target: "Search Users" },
+          { label: "Communities", icon: "◇", target: "Communities" },
+          { label: "Messages", icon: "✉", target: "Messages" },
+          { label: "Profile", icon: "◉", target: "Profile" },
+        ].map((item) => (
+          <button key={item.target} type="button" onClick={() => { setMessage(""); setSection(item.target); setMobileMenuOpen(false); }} className={"flex min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[10px] font-medium " + (section === item.target ? "text-blue-300" : "text-gray-400")}>
+            <span className="text-xl leading-6">{item.icon}</span><span className="truncate">{item.label}</span>
+          </button>
+        ))}
+      </nav>
+
       {fanListTitle && (
         <div
           className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4"
