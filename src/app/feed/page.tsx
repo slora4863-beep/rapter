@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { createClient } from "@supabase/supabase-js";
 
 
 type Profile = {
@@ -1687,18 +1688,28 @@ export default function HomePage() {
       if (!activeSession) router.replace("/login");
       return null;
     }
-    // Explicitly attach the user's JWT so PostgREST evaluates authenticated RLS.
-    supabase.rest.setAuth(activeSession.access_token);
     return activeSession;
+  }
+
+  function getMuseumDbClient(accessToken: string) {
+    return createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+      {
+        global: { headers: { Authorization: `Bearer ${accessToken}` } },
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      }
+    );
   }
 
   async function loadMuseums() {
     const activeSession = await getMuseumSession();
     if (!activeSession) return;
+    const museumDb = getMuseumDbClient(activeSession.access_token);
 
     const [{ data: rows, error: museumError }, { data: items, error: itemError }] = await Promise.all([
-      supabase.from("rapter_digital_museums").select("id,owner_id,title,description,created_at").order("created_at", { ascending: false }),
-      supabase.from("rapter_museum_items").select("id,museum_id,owner_id,title,description,image_url,content_type,media_url,post_id,created_at").order("created_at", { ascending: false }),
+      museumDb.from("rapter_digital_museums").select("id,owner_id,title,description,created_at").order("created_at", { ascending: false }),
+      museumDb.from("rapter_museum_items").select("id,museum_id,owner_id,title,description,image_url,content_type,media_url,post_id,created_at").order("created_at", { ascending: false }),
     ]);
     if (museumError || itemError) { setMessage("Could not load Digital Museums: " + (museumError?.message || itemError?.message)); return; }
     setMuseums((rows ?? []) as typeof museums);
@@ -1711,7 +1722,8 @@ export default function HomePage() {
     const activeSession = await getMuseumSession();
     if (!activeSession) return;
     setMuseumSaving(true);
-    const { error } = await supabase.from("rapter_digital_museums").insert({ owner_id: activeSession.user.id, title, description: museumDescription.trim() });
+    const museumDb = getMuseumDbClient(activeSession.access_token);
+    const { error } = await museumDb.from("rapter_digital_museums").insert({ owner_id: activeSession.user.id, title, description: museumDescription.trim() });
     if (error) setMessage("Could not create museum: " + error.message);
     else { setMuseumTitle(""); setMuseumDescription(""); setMessage("Your Digital Museum has been created."); await loadMuseums(); }
     setMuseumSaving(false);
@@ -1727,7 +1739,8 @@ export default function HomePage() {
     if (draft.content_type === "post" && !draft.post_id) { setMessage("Choose a RAPTER post for this exhibit."); return; }
     if (draft.content_type !== "post" && !/^https:\/\//i.test(draft.media_url.trim())) { setMessage("Add a valid HTTPS media URL."); return; }
     setMuseumSaving(true);
-    const { error } = await supabase.from("rapter_museum_items").insert({
+    const museumDb = getMuseumDbClient(activeSession.access_token);
+    const { error } = await museumDb.from("rapter_museum_items").insert({
       museum_id: museumId, owner_id: activeSession.user.id, title: draft.title.trim(),
       description: draft.description.trim(), content_type: draft.content_type,
       media_url: draft.content_type === "post" ? null : getMuseumMediaUrl(draft.media_url),
