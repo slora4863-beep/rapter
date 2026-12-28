@@ -1658,16 +1658,22 @@ export default function HomePage() {
     setParallelSaving(false);
   }
 
-  async function loadMuseums() {
-    // Ensure PostgREST receives the signed-in user's JWT before querying
-    // tables whose RLS policies intentionally exclude the anon role.
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    const activeSession = sessionData.session;
-    if (sessionError || !activeSession || activeSession.user.id !== userId) {
+  async function getMuseumSession() {
+    const { data, error } = await supabase.auth.getSession();
+    const activeSession = data.session;
+    if (error || !activeSession || activeSession.user.id !== userId) {
       setMessage("Your login session is not available. Please sign in again, then reopen Digital Museums.");
       if (!activeSession) router.replace("/login");
-      return;
+      return null;
     }
+    // Explicitly attach the user's JWT so PostgREST evaluates authenticated RLS.
+    supabase.rest.setAuth(activeSession.access_token);
+    return activeSession;
+  }
+
+  async function loadMuseums() {
+    const activeSession = await getMuseumSession();
+    if (!activeSession) return;
 
     const [{ data: rows, error: museumError }, { data: items, error: itemError }] = await Promise.all([
       supabase.from("rapter_digital_museums").select("id,owner_id,title,description,created_at").order("created_at", { ascending: false }),
@@ -1681,14 +1687,18 @@ export default function HomePage() {
   async function createMuseum() {
     const title = museumTitle.trim();
     if (!title) { setMessage("Give your museum a title."); return; }
+    const activeSession = await getMuseumSession();
+    if (!activeSession) return;
     setMuseumSaving(true);
-    const { error } = await supabase.from("rapter_digital_museums").insert({ owner_id: userId, title, description: museumDescription.trim() });
+    const { error } = await supabase.from("rapter_digital_museums").insert({ owner_id: activeSession.user.id, title, description: museumDescription.trim() });
     if (error) setMessage("Could not create museum: " + error.message);
     else { setMuseumTitle(""); setMuseumDescription(""); setMessage("Your Digital Museum has been created."); await loadMuseums(); }
     setMuseumSaving(false);
   }
 
   async function addMuseumItem(museumId: string) {
+    const activeSession = await getMuseumSession();
+    if (!activeSession) return;
     const draft = museumItemDrafts[museumId] ?? { title: "", description: "", content_type: "image" as const, media_url: "", post_id: "" };
     const existingCount = museumItems.filter(item => item.museum_id === museumId).length;
     if (existingCount >= 16) { setMessage("This museum already has all 16 exhibit spaces filled."); return; }
@@ -1697,7 +1707,7 @@ export default function HomePage() {
     if (draft.content_type !== "post" && !/^https:\/\//i.test(draft.media_url.trim())) { setMessage("Add a valid HTTPS media URL."); return; }
     setMuseumSaving(true);
     const { error } = await supabase.from("rapter_museum_items").insert({
-      museum_id: museumId, owner_id: userId, title: draft.title.trim(),
+      museum_id: museumId, owner_id: activeSession.user.id, title: draft.title.trim(),
       description: draft.description.trim(), content_type: draft.content_type,
       media_url: draft.content_type === "post" ? null : draft.media_url.trim(),
       post_id: draft.content_type === "post" ? draft.post_id : null,
