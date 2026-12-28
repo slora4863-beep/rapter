@@ -207,11 +207,15 @@ export default function HomePage() {
   const [parallelParents, setParallelParents] = useState<Record<string,string>>({});
   const [parallelSaving, setParallelSaving] = useState(false);
   const [museums, setMuseums] = useState<Array<{id:string;owner_id:string;title:string;description:string;created_at:string}>>([]);
-  const [museumItems, setMuseumItems] = useState<Array<{id:string;museum_id:string;owner_id:string;title:string;description:string;image_url:string|null;content_type:"image"|"music"|"post";media_url:string|null;post_id:string|null;created_at:string}>>([]);
+  const [museumItems, setMuseumItems] = useState<Array<{id:string;museum_id:string;owner_id:string;title:string;description:string;image_url:string|null;content_type:"image"|"music"|"post";media_url:string|null;post_id:string|null;created_at:string;media_display_url?:string}>>([]);
   const [museumTitle, setMuseumTitle] = useState("");
   const [museumDescription, setMuseumDescription] = useState("");
   const [museumItemDrafts, setMuseumItemDrafts] = useState<Record<string,{title:string;description:string;content_type:"image"|"music"|"post";media_url:string;post_id:string}>>({});
   const [museumSaving, setMuseumSaving] = useState(false);
+  const [museumFiles, setMuseumFiles] = useState<Record<string, File | null>>({});
+  const [expandedMuseumExhibit, setExpandedMuseumExhibit] = useState<{ museumId: string; index: number } | null>(null);
+  const [showMuseumShareOptions, setShowMuseumShareOptions] = useState(false);
+  const [sharingToMuseum, setSharingToMuseum] = useState(false);
   const [brokenMuseumMediaIds, setBrokenMuseumMediaIds] = useState<string[]>([]);
 
 
@@ -1715,7 +1719,15 @@ export default function HomePage() {
     ]);
     if (museumError || itemError) { setMessage("Could not load Digital Museums: " + (museumError?.message || itemError?.message)); return; }
     setMuseums((rows ?? []) as typeof museums);
-    setMuseumItems((items ?? []) as typeof museumItems);
+    const enrichedItems = await Promise.all((items ?? []).map(async (item: typeof museumItems[number]) => {
+      const storedValue = item.media_url || item.image_url || "";
+      if (!storedValue || storedValue.startsWith("https://") || storedValue.startsWith("http://") || item.content_type === "post") return { ...item, media_display_url: storedValue };
+      const bucket = item.content_type === "music" ? "rapter-audio" : BUCKET;
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(storedValue, 3600);
+      if (error) console.error("Could not create museum exhibit URL:", error.message);
+      return { ...item, media_display_url: data?.signedUrl || "" };
+    }));
+    setMuseumItems(enrichedItems as typeof museumItems);
   }
 
   async function createMuseum() {
@@ -1735,23 +1747,67 @@ export default function HomePage() {
     const activeSession = await getMuseumSession();
     if (!activeSession) return;
     const draft = museumItemDrafts[museumId] ?? { title: "", description: "", content_type: "image" as const, media_url: "", post_id: "" };
+    const selectedFile = museumFiles[museumId] || null;
     const existingCount = museumItems.filter(item => item.museum_id === museumId).length;
     if (existingCount >= 16) { setMessage("This museum already has all 16 exhibit spaces filled."); return; }
     if (!draft.title.trim()) { setMessage("Add an exhibit title."); return; }
     if (draft.content_type === "post" && !draft.post_id) { setMessage("Choose a RAPTER post for this exhibit."); return; }
-    if (draft.content_type !== "post" && !/^https:\/\//i.test(draft.media_url.trim())) { setMessage("Add a valid HTTPS media URL."); return; }
+    if (draft.content_type !== "post" && !selectedFile && !draft.media_url.trim().toLowerCase().startsWith("https://")) { setMessage("Choose a file to upload or add a valid HTTPS media URL."); return; }
+    if (selectedFile) {
+      const validType = draft.content_type === "image" ? selectedFile.type.startsWith("image/") : selectedFile.type.startsWith("audio/");
+      if (!validType) { setMessage(draft.content_type === "image" ? "Choose an image file." : "Choose an audio file."); return; }
+      const maxBytes = draft.content_type === "image" ? 8 * 1024 * 1024 : 15 * 1024 * 1024;
+      if (selectedFile.size > maxBytes) { setMessage(draft.content_type === "image" ? "Images must be 8 MB or smaller." : "Audio files must be 15 MB or smaller."); return; }
+    }
     setMuseumSaving(true);
+    let storedPath = "";
+    const bucket = draft.content_type === "music" ? "rapter-audio" : BUCKET;
+    if (selectedFile) {
+      const extension = selectedFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || (draft.content_type === "music" ? "audio" : "image");
+      storedPath = `${activeSession.user.id}/museum/${museumId}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await supabase.storage.from(bucket).upload(storedPath, selectedFile, { cacheControl: "3600", contentType: selectedFile.type, upsert: false });
+      if (uploadError) { setMessage("Could not upload exhibit file: " + uploadError.message); setMuseumSaving(false); return; }
+    }
+    const mediaValue = selectedFile ? storedPath : getMuseumMediaUrl(draft.media_url);
     const museumDb = getMuseumDbClient(activeSession.access_token);
     const { error } = await museumDb.from("rapter_museum_items").insert({
       museum_id: museumId, owner_id: activeSession.user.id, title: draft.title.trim(),
       description: draft.description.trim(), content_type: draft.content_type,
-      media_url: draft.content_type === "post" ? null : getMuseumMediaUrl(draft.media_url),
+      media_url: draft.content_type === "post" ? null : mediaValue,
       post_id: draft.content_type === "post" ? draft.post_id : null,
-      image_url: draft.content_type === "image" ? getMuseumMediaUrl(draft.media_url) : null,
+      image_url: draft.content_type === "image" ? mediaValue : null,
     });
-    if (error) setMessage("Could not add exhibit: " + error.message);
-    else { setMuseumItemDrafts(old => ({ ...old, [museumId]: { title: "", description: "", content_type: "image", media_url: "", post_id: "" } })); setMessage("Exhibit added to your museum."); await loadMuseums(); }
+    if (error) {
+      if (storedPath) await supabase.storage.from(bucket).remove([storedPath]);
+      setMessage("Could not add exhibit: " + error.message);
+    } else {
+      setMuseumItemDrafts(old => ({ ...old, [museumId]: { title: "", description: "", content_type: "image", media_url: "", post_id: "" } }));
+      setMuseumFiles(old => ({ ...old, [museumId]: null }));
+      setMessage("Exhibit added to your museum.");
+      await loadMuseums();
+    }
     setMuseumSaving(false);
+  }
+
+  async function sharePostToMuseum(postId: string, museumId: string) {
+    const activeSession = await getMuseumSession();
+    if (!activeSession) return;
+    const targetMuseum = museums.find(museum => museum.id === museumId && museum.owner_id === activeSession.user.id);
+    if (!targetMuseum) { setMessage("Choose one of your own museums."); return; }
+    if (museumItems.filter(item => item.museum_id === museumId).length >= 16) { setMessage("That museum already has all 16 exhibit spaces filled."); return; }
+    const sourcePost = posts.find(post => post.id === postId);
+    if (!sourcePost) { setMessage("This post is no longer available."); return; }
+    setSharingToMuseum(true);
+    const museumDb = getMuseumDbClient(activeSession.access_token);
+    const { error } = await museumDb.from("rapter_museum_items").insert({
+      museum_id: museumId, owner_id: activeSession.user.id,
+      title: (sourcePost.content || sourcePost.music_title || "Shared RAPTER post").slice(0, 100),
+      description: "Shared from a RAPTER post.", content_type: "post", post_id: postId,
+      media_url: null, image_url: null,
+    });
+    if (error) setMessage("Could not share post to museum: " + error.message);
+    else { setMessage("Post added to your museum."); setSharePostTargetId(null); setShowMuseumShareOptions(false); await loadMuseums(); }
+    setSharingToMuseum(false);
   }
 
   async function loadCapsules() {
@@ -2366,7 +2422,7 @@ export default function HomePage() {
                             const kind=item.content_type || "image";
                             return (
                               <figure key={item.id} className="museum-exhibit">
-                                <div className="museum-glass">
+                                <div className="museum-glass" role="button" tabIndex={0} aria-label={`Expand exhibit ${item.title}`} onClick={() => setExpandedMuseumExhibit({ museumId: museum.id, index })} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setExpandedMuseumExhibit({ museumId: museum.id, index }); } }}>
                                   <div className="museum-frame-inner">
                                     {kind==="post" ? (
                                       <div className="museum-post-art">
@@ -2376,9 +2432,9 @@ export default function HomePage() {
                                         {!linkedPost&&<p className="text-sm text-amber-100/60">This linked post is no longer available.</p>}
                                       </div>
                                     ) : kind==="music" ? (
-                                      <div className="museum-music-art"><span className="museum-music-disc">♫</span><p className="mt-4 text-xs tracking-[0.28em] text-amber-100/55">SOUND EXHIBIT</p>{item.media_url&&<audio controls preload="none" src={item.media_url} className="mt-4 w-full"/>}</div>
-                                    ) : item.media_url||item.image_url ? (
-                                      brokenMuseumMediaIds.includes(item.id) ? <div className="museum-empty-art"><span>◇</span><p>IMAGE COULD NOT LOAD</p><a href={item.media_url||item.image_url||""} target="_blank" rel="noreferrer" className="mt-3 text-xs underline text-amber-100">Open image link</a></div> : <img src={item.media_url||item.image_url||""} alt={item.title} referrerPolicy="no-referrer" loading="lazy" decoding="async" onError={()=>setBrokenMuseumMediaIds(old=>old.includes(item.id)?old:[...old,item.id])} className="museum-art-image"/>
+                                      <div className="museum-music-art"><span className="museum-music-disc">♫</span><p className="mt-4 text-xs tracking-[0.28em] text-amber-100/55">SOUND EXHIBIT</p>{item.media_url&&<audio controls preload="none" src={item.media_display_url||item.media_url||""} className="mt-4 w-full" onClick={event=>event.stopPropagation()}/>}</div>
+                                    ) : item.media_display_url||item.media_url||item.image_url ? (
+                                      brokenMuseumMediaIds.includes(item.id) ? <div className="museum-empty-art"><span>◇</span><p>IMAGE COULD NOT LOAD</p><a href={item.media_display_url||item.media_url||item.image_url||""} target="_blank" rel="noreferrer" onClick={event=>event.stopPropagation()} className="mt-3 text-xs underline text-amber-100">Open image link</a></div> : <img src={item.media_display_url||item.media_url||item.image_url||""} alt={item.title} referrerPolicy="no-referrer" loading="lazy" decoding="async" onError={()=>setBrokenMuseumMediaIds(old=>old.includes(item.id)?old:[...old,item.id])} className="museum-art-image"/>
                                     ) : (
                                       <div className="museum-empty-art"><span>✧</span><p>CURATED OBJECT</p></div>
                                     )}
@@ -2407,7 +2463,7 @@ export default function HomePage() {
                                     <p className="sm:col-span-2 -mt-1 text-xs leading-relaxed text-amber-100/55">{draft.content_type==="music"?"Use a direct audio-file link.":"Use a direct image-file link ending in .jpg, .png, .webp, or a public image-host link. A product page or webpage URL is not an image file. Google Drive and Dropbox share links are converted automatically when possible."}</p>
                                   </>
                                 )}
-                                <button type="button" onClick={()=>void addMuseumItem(museum.id)} disabled={museumSaving||!draft.title.trim()||(draft.content_type==="post"?!draft.post_id:!draft.media_url.trim())} className="museum-action sm:col-span-2">{museumSaving?"Saving exhibit...":"Place exhibit in gallery"}</button>
+                                <label className="sm:col-span-2 block cursor-pointer rounded-xl border border-dashed border-amber-200/30 bg-black/20 p-3 text-sm text-amber-100/80 hover:bg-black/30">{museumFiles[museum.id] ? `Selected file: ${museumFiles[museum.id]?.name}` : draft.content_type==="music" ? "Choose audio file (max 15 MB)" : "Choose image file (max 8 MB)"}<input type="file" accept={draft.content_type==="music"?"audio/*":"image/*"} className="hidden" onChange={event=>{const file=event.target.files?.[0]||null;setMuseumFiles(old=>({...old,[museum.id]:file}));event.currentTarget.value="";}}/></label><button type="button" onClick={()=>void addMuseumItem(museum.id)} disabled={museumSaving||!draft.title.trim()||(draft.content_type==="post"?!draft.post_id:!draft.media_url.trim()&&!museumFiles[museum.id])} className="museum-action sm:col-span-2">{museumSaving?"Saving exhibit...":"Place exhibit in gallery"}</button>
                               </div>
                             )}
                           </div>
@@ -3178,7 +3234,9 @@ export default function HomePage() {
                 {postToShare.image_url && <img src={postToShare.image_url} alt="Post preview" className="mt-3 max-h-36 w-full rounded-lg object-contain" />}
                 {postToShare.audio_url && <p className="mt-2 text-xs text-blue-300">♫ {postToShare.music_title || "Song"}</p>}
               </div>
-              <p className="mb-2 mt-5 text-sm font-semibold text-gray-300">Send to a conversation</p>
+              <button type="button" onClick={()=>setShowMuseumShareOptions(value=>!value)} className="mt-5 flex w-full items-center justify-between rounded-xl border border-amber-200/20 bg-amber-100/5 p-3 text-left text-sm font-semibold text-amber-100 hover:bg-amber-100/10"><span>◇ Add to a museum</span><span>{showMuseumShareOptions?"−":"＋"}</span></button>
+               {showMuseumShareOptions&&<div className="mt-2 space-y-2">{museums.filter(museum=>museum.owner_id===userId).length===0?<p className="rounded-lg bg-[#080d19] p-3 text-xs text-gray-400">Create a Digital Museum first to share posts there.</p>:museums.filter(museum=>museum.owner_id===userId).map(museum=>{const count=museumItems.filter(item=>item.museum_id===museum.id).length;const full=count>=16;return <button key={museum.id} type="button" disabled={full||sharingToMuseum} onClick={()=>void sharePostToMuseum(postToShare.id,museum.id)} className="flex w-full items-center justify-between rounded-xl border border-white/10 p-3 text-left text-sm hover:bg-white/5 disabled:opacity-40"><span>{museum.title}</span><span className="text-xs text-amber-200/70">{full?"Full · 16/16":sharingToMuseum?"Adding…":`${count}/16 · Add`}</span></button>;})}</div>}
+               <p className="mb-2 mt-5 text-sm font-semibold text-gray-300">Send to a conversation</p>
               <div className="max-h-64 space-y-2 overflow-y-auto">
                 {conversations.length === 0 ? <p className="rounded-lg bg-[#080d19] p-4 text-sm text-gray-400">No conversations yet. Start a chat before sharing a post.</p> :
                   conversations.map(chat => <button key={chat.id} type="button" disabled={sendingMessage} onClick={() => void sharePostInMessage(postToShare.id, chat.id)} className="flex w-full items-center gap-3 rounded-xl border border-white/10 p-3 text-left hover:bg-white/5 disabled:opacity-50">
@@ -3190,6 +3248,22 @@ export default function HomePage() {
             </section>
           </div>
         );
+      })()}
+      {expandedMuseumExhibit && (() => {
+        const galleryItems = museumItems.filter(item => item.museum_id === expandedMuseumExhibit.museumId);
+        const activeItem = galleryItems[expandedMuseumExhibit.index];
+        const linkedPost = activeItem?.content_type === "post" ? posts.find(post => post.id === activeItem.post_id) : undefined;
+        if (!activeItem) return null;
+        const moveExhibit = (direction: -1 | 1) => setExpandedMuseumExhibit(current => current ? { ...current, index: (current.index + direction + galleryItems.length) % galleryItems.length } : null);
+        return <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/90 p-3 backdrop-blur-md" onMouseDown={event=>{if(event.target===event.currentTarget)setExpandedMuseumExhibit(null);}}>
+          <section role="dialog" aria-modal="true" aria-label={`Exhibit ${activeItem.title}`} className="relative flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-amber-200/25 bg-[#17120d] shadow-2xl">
+            <header className="flex items-center justify-between gap-3 border-b border-amber-100/10 px-4 py-3 sm:px-6"><div className="min-w-0"><p className="museum-kicker">DIGITAL MUSEUM · EXHIBIT {String(expandedMuseumExhibit.index+1).padStart(2,"0")} / {galleryItems.length}</p><h3 className="truncate font-serif text-xl text-amber-50">{activeItem.title}</h3></div><button type="button" onClick={()=>setExpandedMuseumExhibit(null)} aria-label="Close exhibit" className="rounded-lg px-3 py-1 text-2xl text-amber-100/70 hover:bg-white/10">×</button></header>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4 sm:p-8">
+              {activeItem.content_type==="post" ? <div className="w-full max-w-3xl space-y-4">{linkedPost?.image_url&&<img src={linkedPost.image_url} alt={activeItem.title} className="max-h-[65vh] w-full rounded-lg object-contain"/>}{linkedPost?.content&&<p className="whitespace-pre-wrap text-base leading-7 text-amber-50">{linkedPost.content}</p>}{linkedPost?.audio_url&&<audio controls src={linkedPost.audio_url} className="w-full"/>}{!linkedPost&&<p className="text-amber-100/60">This linked post is no longer available.</p>}</div> : activeItem.content_type==="music" ? <div className="w-full max-w-2xl text-center"><div className="museum-music-disc mx-auto">♫</div><p className="my-5 font-serif text-2xl text-amber-50">{activeItem.title}</p>{(activeItem.media_display_url||activeItem.media_url)&&<audio controls src={activeItem.media_display_url||activeItem.media_url||""} className="w-full"/>}</div> : <img src={activeItem.media_display_url||activeItem.media_url||activeItem.image_url||""} alt={activeItem.title} className="max-h-[75vh] max-w-full rounded-md object-contain shadow-2xl"/>}
+            </div>
+            <footer className="flex items-center justify-between gap-3 border-t border-amber-100/10 px-4 py-3 sm:px-6"><button type="button" onClick={()=>moveExhibit(-1)} disabled={galleryItems.length<2} aria-label="Previous exhibit" className="museum-viewer-arrow">← <span className="hidden sm:inline">Previous</span></button><p className="min-w-0 flex-1 truncate text-center text-xs text-amber-100/55">{activeItem.description||activeItem.content_type.toUpperCase()}</p><button type="button" onClick={()=>moveExhibit(1)} disabled={galleryItems.length<2} aria-label="Next exhibit" className="museum-viewer-arrow"><span className="hidden sm:inline">Next</span> →</button></footer>
+          </section>
+        </div>;
       })()}
       {openCommentsPostId && (() => {
         const activePost = posts.find((post) => post.id === openCommentsPostId);
