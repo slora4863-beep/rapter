@@ -121,6 +121,7 @@ export default function HomePage() {
   const [fanListTitle, setFanListTitle] = useState("");
   const [fanListLoading, setFanListLoading] = useState(false);
   const [section, setSection] = useState("Home");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [postText, setPostText] = useState("");
   const [postFile, setPostFile] = useState<File | null>(null);
   const [postAudioFile, setPostAudioFile] = useState<File | null>(null);
@@ -1999,12 +2000,10 @@ export default function HomePage() {
     <main className="min-h-screen bg-[#080d19] text-white">
       <header className="sticky top-0 z-20 border-b border-white/10 bg-[#080d19]/95 px-4 py-4 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
-          <button
-            onClick={() => { setMessage(""); setSection("Home"); }}
-            className="text-2xl font-black tracking-[0.2em] text-blue-400"
-          >
-            RAPTER
-          </button>
+          <div className="flex items-center gap-3">
+            <button type="button" aria-label="Open navigation menu" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)} className="hidden max-[639px]:inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 text-xl text-white hover:bg-white/10">☰</button>
+            <button onClick={() => { setMessage(""); setSection("Home"); setMobileMenuOpen(false); }} className="text-2xl font-black tracking-[0.2em] text-blue-400">RAPTER</button>
+          </div>
 
           <div className="flex items-center gap-3">
             <span className="hidden max-w-48 truncate text-sm text-gray-400 sm:block">
@@ -2025,7 +2024,7 @@ export default function HomePage() {
                   {(displayName || email).charAt(0).toUpperCase()}
                 </span>
               )}
-              <span>My Profile</span>
+              <span className="max-[639px]:hidden">My Profile</span>
             </button>
             <button
               onClick={handleLogout}
