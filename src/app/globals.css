@@ -306,3 +306,62 @@ main.min-h-screen aside {
     max-width: 100%;
   }
 }
+
+
+/* Digital Museums: warm, glass-fronted exhibition halls */
+.museum-world {
+  --museum-gold: #d8bd83;
+  color: #f7edda;
+  padding: clamp(.25rem, 1vw, .8rem);
+  border-radius: 1.5rem;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(196,145,76,.18), transparent 42%),
+    linear-gradient(180deg, #17130f 0%, #211a13 48%, #100e0c 100%);
+}
+.museum-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  text-align: center;
+  padding: clamp(2.4rem, 7vw, 5rem) 1rem 3rem;
+  border: 1px solid rgba(220,190,132,.24);
+  border-radius: 1.25rem;
+  background:
+    linear-gradient(90deg, transparent 0 8%, rgba(239,205,143,.06) 8.2%, transparent 8.5% 91.5%, rgba(239,205,143,.06) 91.8%, transparent 92%),
+    radial-gradient(ellipse at 50% 0%, rgba(255,224,166,.2), transparent 56%),
+    linear-gradient(180deg, #3b2d20, #211a14 80%);
+  box-shadow: inset 0 1px rgba(255,255,255,.08), 0 24px 55px rgba(0,0,0,.3);
+}
+.museum-kicker { color: #c8a96e; font-size: .65rem; font-weight: 800; letter-spacing: .28em; }
+.museum-heading { margin-top: .65rem; color: #fff3d9; font-family: Georgia, 'Times New Roman', serif; font-size: clamp(2rem, 5vw, 3.6rem); letter-spacing: .025em; text-shadow: 0 3px 20px rgba(0,0,0,.55); }
+.museum-subtitle { max-width: 40rem; margin: .8rem auto 0; color: rgba(255,239,211,.72); font-size: .92rem; line-height: 1.7; }
+.museum-lamp { position: absolute; z-index: -1; top: -2rem; width: 9rem; height: 13rem; pointer-events: none; background: radial-gradient(ellipse, rgba(255,216,145,.18), transparent 68%); filter: blur(7px); }
+.museum-lamp-left { left: 8%; }.museum-lamp-right { right: 8%; }
+.museum-create-panel,.museum-curator { border: 1px solid rgba(220,190,132,.2); border-radius: 1rem; padding: 1.2rem; background: linear-gradient(135deg, rgba(77,57,36,.7), rgba(29,24,19,.92)); box-shadow: inset 0 1px rgba(255,255,255,.06), 0 12px 30px rgba(0,0,0,.2); }
+.museum-input { width: 100%; min-width: 0; border: 1px solid rgba(226,198,147,.25); border-radius: .7rem; padding: .8rem .9rem; color: #fff2d8; background: rgba(10,9,8,.55); outline: none; font-size: .88rem; }
+.museum-input::placeholder { color: rgba(255,235,201,.38); }
+.museum-input:focus { border-color: rgba(226,198,147,.72); box-shadow: 0 0 0 3px rgba(206,167,101,.12); }
+.museum-input option { color: #f7edda; background: #211a13; }
+.museum-action { border: 1px solid rgba(246,218,166,.42); border-radius: .7rem; padding: .8rem 1.1rem; color: #24190d; background: linear-gradient(135deg, #e4c88e, #b88d50); font-size: .85rem; font-weight: 800; box-shadow: 0 5px 16px rgba(0,0,0,.22); transition: filter .2s, transform .2s; }
+.museum-action:hover { filter: brightness(1.08); transform: translateY(-1px); }.museum-action:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.museum-empty { border: 1px dashed rgba(224,195,142,.25); border-radius: 1rem; padding: 2.6rem 1rem; text-align: center; color: rgba(255,235,201,.65); background: rgba(0,0,0,.18); }
+.museum-gallery { position: relative; overflow: hidden; border: 1px solid rgba(222,190,130,.24); border-radius: 1.2rem; padding: clamp(1rem, 3vw, 1.6rem); background: linear-gradient(180deg, rgba(74,55,36,.62), rgba(25,21,17,.94) 55%); box-shadow: 0 22px 55px rgba(0,0,0,.3), inset 0 1px rgba(255,255,255,.07); }
+.museum-gallery::before { content: ""; position: absolute; inset: 0 0 auto; height: 5px; background: linear-gradient(90deg, transparent, rgba(231,197,135,.75), transparent); }
+.museum-gallery-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: .3rem .25rem 1.4rem; border-bottom: 1px solid rgba(222,190,130,.17); }
+.museum-gallery-title { margin-top: .35rem; color: #fff0d2; font-family: Georgia, 'Times New Roman', serif; font-size: clamp(1.5rem, 3vw, 2.2rem); }
+.museum-counter { display: flex; align-items: center; gap: .5rem; border: 1px solid rgba(222,190,130,.3); border-radius: .8rem; padding: .55rem .8rem; color: rgba(255,239,211,.65); font-size: .6rem; font-weight: 800; letter-spacing: .12em; }
+.museum-counter strong { color: #f1d49b; font-family: Georgia, serif; font-size: 1.6rem; font-weight: 500; }
+.museum-wall { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: clamp(1rem, 2.5vw, 2rem); padding: clamp(1.1rem, 3vw, 2rem) 0; background: radial-gradient(ellipse at 50% 0%, rgba(235,194,125,.1), transparent 65%); }
+.museum-exhibit { min-width: 0; text-align: center; }
+.museum-glass { position: relative; overflow: hidden; padding: .65rem; border: 1px solid rgba(242,220,179,.55); border-radius: .35rem; background: linear-gradient(135deg, rgba(255,255,255,.24), rgba(255,255,255,.025) 28%, rgba(255,255,255,.11) 55%, rgba(255,255,255,.02)); box-shadow: 0 0 0 5px rgba(14,12,10,.72), 0 0 0 6px rgba(222,190,130,.35), 0 13px 28px rgba(0,0,0,.48), inset 0 0 22px rgba(255,255,255,.08); }
+.museum-frame-inner { display: flex; min-height: 12rem; max-height: 27rem; align-items: center; justify-content: center; overflow: hidden; padding: .65rem; background: linear-gradient(145deg, #17130f, #302417 48%, #17130f); }
+.museum-glass-shine { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(118deg, rgba(255,255,255,.22), transparent 22%, transparent 70%, rgba(255,255,255,.08)); }
+.museum-art-image { display: block; max-height: 25rem; width: 100%; object-fit: contain; filter: saturate(.9) contrast(1.03); }
+.museum-post-art { display: grid; width: 100%; gap: .7rem; text-align: left; }.museum-post-copy { max-height: 15rem; overflow: auto; color: #f7ead2; font-family: Georgia, serif; font-size: .95rem; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.museum-music-art,.museum-empty-art { display: flex; min-height: 12rem; width: 100%; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; }
+.museum-music-disc { display: grid; width: 6rem; height: 6rem; place-items: center; border: 1px solid rgba(240,211,159,.5); border-radius: 999px; color: #f2d49d; background: repeating-radial-gradient(circle, #15120f 0 5px, #49351e 6px 7px, #17130f 8px 12px); box-shadow: 0 0 25px rgba(228,190,122,.17); font-size: 2rem; }
+.museum-empty-art { color: #d6b77e; font-family: Georgia, serif; font-size: 2rem; }.museum-empty-art p { font-family: sans-serif; font-size: .55rem; letter-spacing: .25em; }
+.museum-caption { padding: 1rem .25rem .35rem; }.museum-object-number { color: #b99a64; font-size: .58rem; font-weight: 800; letter-spacing: .2em; }.museum-caption h4 { margin-top: .35rem; color: #fff0d2; font-family: Georgia, serif; font-size: 1.08rem; }.museum-caption p { margin: .35rem auto 0; max-width: 30rem; color: rgba(255,235,201,.62); font-size: .78rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }.museum-type { display: inline-block; margin-top: .6rem; border: 1px solid rgba(222,190,130,.2); border-radius: 999px; padding: .2rem .55rem; color: rgba(231,202,153,.75); font-size: .55rem; letter-spacing: .16em; }
+.museum-curator { margin-top: 1rem; background: rgba(8,7,6,.32); }
+@media (min-width: 900px) { .museum-wall { grid-template-columns: repeat(4, minmax(0,1fr)); } }
+@media (max-width: 480px) { .museum-wall { grid-template-columns: 1fr; gap: 1.5rem; }.museum-frame-inner { min-height: 14rem; }.museum-gallery-header { align-items: center; }.museum-counter { padding: .45rem .55rem; } }
