@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-const siteUrl = "https://slora-social.vercel.app";
+const siteUrl = "https://rapter.vercel.app";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -17,14 +17,14 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "SLORA — A Community-Driven Social Network",
-    template: "%s | SLORA",
+    default: "RAPTER — A Community-Driven Social Network",
+    template: "%s | RAPTER",
   },
   description:
-    "Discover SLORA, a community-driven social network for sharing photos, videos, ideas and experiences, connecting with creators, and building communities.",
-  applicationName: "SLORA",
+    "Discover RAPTER, a community-driven social network for sharing photos, videos, ideas and experiences, connecting with creators, and building communities.",
+  applicationName: "RAPTER",
   keywords: [
-    "SLORA",
+    "RAPTER",
     "social network",
     "social media",
     "online communities",
@@ -38,17 +38,17 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: siteUrl,
-    siteName: "SLORA",
-    title: "SLORA — A Community-Driven Social Network",
+    siteName: "RAPTER",
+    title: "RAPTER — A Community-Driven Social Network",
     description:
-      "Share what matters, discover creators, and connect through communities on SLORA.",
+      "Share what matters, discover creators, and connect through communities on RAPTER.",
     locale: "en_US",
   },
   twitter: {
     card: "summary",
-    title: "SLORA — A Community-Driven Social Network",
+    title: "RAPTER — A Community-Driven Social Network",
     description:
-      "Share what matters, discover creators, and connect through communities on SLORA.",
+      "Share what matters, discover creators, and connect through communities on RAPTER.",
   },
   robots: {
     index: true,
@@ -72,24 +72,13 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-const websiteSchema = {
-  "@context": "https://schema.org",
-  "@type": "WebSite",
-  name: "SLORA",
-  alternateName: "SLORA Social",
-  url: siteUrl,
-};
-
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }} />
-        {children}
-      </body>
+      <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );
 }
