@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-const siteUrl = "https://rapter.vercel.app";
+const siteUrl = "https://slora-social.vercel.app";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
