@@ -17,14 +17,14 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "RAPTER — A Community-Driven Social Network",
-    template: "%s | RAPTER",
+    default: "SLORA — A Community-Driven Social Network",
+    template: "%s | SLORA",
   },
   description:
-    "Discover RAPTER, a community-driven social network for sharing photos, videos, ideas and experiences, connecting with creators, and building communities.",
-  applicationName: "RAPTER",
+    "Discover SLORA, a community-driven social network for sharing photos, videos, ideas and experiences, connecting with creators, and building communities.",
+  applicationName: "SLORA",
   keywords: [
-    "RAPTER",
+    "SLORA",
     "social network",
     "social media",
     "online communities",
@@ -38,17 +38,17 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: siteUrl,
-    siteName: "RAPTER",
-    title: "RAPTER — A Community-Driven Social Network",
+    siteName: "SLORA",
+    title: "SLORA — A Community-Driven Social Network",
     description:
-      "Share what matters, discover creators, and connect through communities on RAPTER.",
+      "Share what matters, discover creators, and connect through communities on SLORA.",
     locale: "en_US",
   },
   twitter: {
     card: "summary",
-    title: "RAPTER — A Community-Driven Social Network",
+    title: "SLORA — A Community-Driven Social Network",
     description:
-      "Share what matters, discover creators, and connect through communities on RAPTER.",
+      "Share what matters, discover creators, and connect through communities on SLORA.",
   },
   robots: {
     index: true,
@@ -72,13 +72,24 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+const websiteSchema = {
+  "@context": "https://schema.org",
+  "@type": "WebSite",
+  name: "SLORA",
+  alternateName: "SLORA Social",
+  url: siteUrl,
+};
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }} />
+        {children}
+      </body>
     </html>
   );
 }
