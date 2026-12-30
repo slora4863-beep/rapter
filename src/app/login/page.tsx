@@ -127,7 +127,7 @@ export default function LoginPage() {
       <main className="flex min-h-screen items-center justify-center bg-[#080d19] text-white">
         <div className="text-center">
           <h1 className="text-3xl font-black tracking-[0.25em] text-blue-400">
-            RAPTER
+            SLORA
           </h1>
           <p className="mt-3 text-sm text-gray-400">
             Checking your session...
@@ -142,7 +142,7 @@ export default function LoginPage() {
       <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#111a2b] p-8 shadow-2xl">
         <div className="mb-8 text-center">
           <h1 className="text-4xl font-black tracking-[0.25em] text-blue-400">
-            RAPTER
+            SLORA
           </h1>
 
           <p className="mt-3 text-sm text-gray-400">
@@ -229,7 +229,7 @@ export default function LoginPage() {
             {loading
               ? "Please wait..."
               : mode === "login"
-                ? "Log in to RAPTER"
+                ? "Log in to SLORA"
                 : "Create my account"}
           </button>
         </form>
@@ -257,7 +257,7 @@ export default function LoginPage() {
         )}
 
         <p className="mt-8 text-center text-xs leading-6 text-gray-500">
-          By continuing, you agree to use RAPTER responsibly and respect
+          By continuing, you agree to use SLORA responsibly and respect
           other community members.
         </p>
       </div>
