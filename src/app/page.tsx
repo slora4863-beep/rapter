@@ -3,7 +3,7 @@ import Link from "next/link";
 export const metadata = {
   title: "A Community-Driven Social Network",
   description:
-    "Join RAPTER to share photos, videos and ideas, discover creators, and connect through a new kind of community-driven social experience.",
+    "Join SLORA to share photos, videos and ideas, discover creators, and connect through a new kind of community-driven social experience.",
 };
 
 export default function Home() {
@@ -11,7 +11,7 @@ export default function Home() {
     <main className="min-h-screen bg-neutral-950 text-white">
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-6">
         <Link href="/" className="text-2xl font-black tracking-[0.2em]">
-          RAPTER
+          SLORA
         </Link>
         <Link
           href="/login"
@@ -31,7 +31,7 @@ export default function Home() {
           A place to belong.
         </h1>
         <p className="mt-7 max-w-2xl text-lg leading-8 text-neutral-300">
-          RAPTER brings people, creators and communities together. Share
+          SLORA brings people, creators and communities together. Share
           photos, videos and ideas, discover new perspectives, and build
           connections around the things that matter to you.
         </p>
@@ -40,7 +40,7 @@ export default function Home() {
             href="/login"
             className="rounded-full bg-white px-7 py-3 font-bold text-neutral-950 transition hover:bg-cyan-200"
           >
-            Explore RAPTER
+            Explore SLORA
           </Link>
           <a
             href="#about"
@@ -61,7 +61,7 @@ export default function Home() {
               Social, with community at its heart.
             </h2>
             <p className="mt-5 leading-7 text-neutral-300">
-              RAPTER is a social networking platform designed to bring
+              SLORA is a social networking platform designed to bring
               different ways of sharing and connecting into one experience.
               Find creators, follow their updates by becoming a fan, and take
               part in a growing community.
@@ -97,7 +97,7 @@ export default function Home() {
       </section>
 
       <footer className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-8 text-sm text-neutral-400">
-        <span>© RAPTER</span>
+        <span>© SLORA</span>
         <span>A community-driven social networking platform.</span>
       </footer>
     </main>
