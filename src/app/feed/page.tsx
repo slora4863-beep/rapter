@@ -521,10 +521,10 @@ export default function HomePage() {
         await loadFanRequests(data.user.id);
         await refreshUnreadMessages(data.user.id);
       } catch (error) {
-        console.error("SLORA initialization failed:", error);
+        console.error("RAPTER initialization failed:", error);
         if (!cancelled) {
           const details = error instanceof Error ? error.message : "Please refresh and try again.";
-          setMessage("SLORA could not load some data: " + details);
+          setMessage("RAPTER could not load some data: " + details);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -1768,7 +1768,7 @@ export default function HomePage() {
       return;
     }
     setMuseums(current => current.map(item => item.id === museum.id ? { ...item, is_private: nextPrivate } : item));
-    setMessage(nextPrivate ? "Your museum is now private." : "Your museum is now public to signed-in SLORA users.");
+    setMessage(nextPrivate ? "Your museum is now private." : "Your museum is now public to signed-in RAPTER users.");
     await loadMuseums();
   }
 
@@ -1780,7 +1780,7 @@ export default function HomePage() {
     const existingCount = museumItems.filter(item => item.museum_id === museumId).length;
     if (existingCount >= 16) { setMessage("This museum already has all 16 exhibit spaces filled."); return; }
     if (!draft.title.trim()) { setMessage("Add an exhibit title."); return; }
-    if (draft.content_type === "post" && !draft.post_id) { setMessage("Choose a SLORA post for this exhibit."); return; }
+    if (draft.content_type === "post" && !draft.post_id) { setMessage("Choose a RAPTER post for this exhibit."); return; }
     if (draft.content_type !== "post" && !selectedFile && !draft.media_url.trim().toLowerCase().startsWith("https://")) { setMessage("Choose a file to upload or add a valid HTTPS media URL."); return; }
     if (selectedFile) {
       const validType = draft.content_type === "image" ? selectedFile.type.startsWith("image/") : selectedFile.type.startsWith("audio/");
@@ -1849,8 +1849,8 @@ export default function HomePage() {
     const museumDb = getMuseumDbClient(activeSession.access_token);
     const { error } = await museumDb.from("rapter_museum_items").insert({
       museum_id: museumId, owner_id: activeSession.user.id,
-      title: (sourcePost.content || sourcePost.music_title || "Shared SLORA post").slice(0, 100),
-      description: "Shared from a SLORA post.", content_type: "post", post_id: postId,
+      title: (sourcePost.content || sourcePost.music_title || "Shared RAPTER post").slice(0, 100),
+      description: "Shared from a RAPTER post.", content_type: "post", post_id: postId,
       media_url: null, image_url: null,
     });
     if (error) setMessage("Could not share post to museum: " + error.message);
@@ -1975,7 +1975,7 @@ export default function HomePage() {
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#080d19] text-white">
-        Loading SLORA...
+        Loading RAPTER...
       </main>
     );
   }
@@ -2002,7 +2002,7 @@ export default function HomePage() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button type="button" aria-label="Open navigation menu" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen(true)} className="hidden max-[639px]:inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 text-xl text-white hover:bg-white/10">☰</button>
-            <button onClick={() => { setMessage(""); setSection("Home"); setMobileMenuOpen(false); }} className="text-2xl font-black tracking-[0.2em] text-blue-400">SLORA</button>
+            <button onClick={() => { setMessage(""); setSection("Home"); setMobileMenuOpen(false); }} className="text-2xl font-black tracking-[0.2em] text-blue-400">RAPTER</button>
           </div>
 
           <div className="flex items-center gap-3">
@@ -2040,10 +2040,10 @@ export default function HomePage() {
         <div className="fixed inset-0 z-[70] hidden max-[639px]:block">
           <button type="button" aria-label="Close navigation menu" onClick={() => setMobileMenuOpen(false)} className="absolute inset-0 h-full w-full bg-black/70" />
           <aside className="absolute inset-y-0 left-0 flex w-[min(84vw,340px)] flex-col overflow-y-auto border-r border-white/10 bg-[#0d1222] px-4 pb-8 pt-5 shadow-2xl">
-            <div className="mb-6 flex items-center justify-between"><span className="text-xl font-black tracking-[0.16em] text-blue-400">SLORA</span><button type="button" aria-label="Close menu" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 text-2xl text-gray-300 hover:bg-white/10">×</button></div>
+            <div className="mb-6 flex items-center justify-between"><span className="text-xl font-black tracking-[0.16em] text-blue-400">RAPTER</span><button type="button" aria-label="Close menu" onClick={() => setMobileMenuOpen(false)} className="rounded-lg px-3 py-2 text-2xl text-gray-300 hover:bg-white/10">×</button></div>
             <div className="mb-5 flex items-center gap-3 border-b border-white/10 pb-5">
               {profile?.avatar_url ? <img src={profile.avatar_url} alt="" className="h-12 w-12 rounded-full object-cover" /> : <span className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600/20 text-lg font-bold text-blue-300">{(displayName || email).charAt(0).toUpperCase()}</span>}
-              <div className="min-w-0"><p className="truncate font-semibold">{displayName || "SLORA member"}</p><p className="truncate text-xs text-gray-400">{username ? "@" + username : email}</p></div>
+              <div className="min-w-0"><p className="truncate font-semibold">{displayName || "RAPTER member"}</p><p className="truncate text-xs text-gray-400">{username ? "@" + username : email}</p></div>
             </div>
             <nav className="flex flex-col gap-1">
               {["Home","Create Post","Search Users","Trending Posts","Profile","History","Communities","Messages","Activity","Parallel Lives","Digital Museums","Time Capsule","Mystery Connections","Settings"].map((item) => (
@@ -2248,7 +2248,7 @@ export default function HomePage() {
                   )}
                   <div className="min-w-0">
                     <h2 className="text-2xl font-bold">
-                      {publicProfile.display_name || "SLORA user"}
+                      {publicProfile.display_name || "RAPTER user"}
                     </h2>
                     <p className="text-sm text-gray-400">
                       {publicProfile.username ? `@${publicProfile.username}` : "No username"}
@@ -2381,7 +2381,7 @@ export default function HomePage() {
                 {incomingFanRequests.length === 0 ? <p className="mt-5 rounded-xl bg-[#080d19] p-5 text-center text-sm text-gray-400">No pending Fan requests.</p> :
                   <div className="mt-4 space-y-3">{incomingFanRequests.map(request => (
                     <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#080d19] p-3">
-                      <div><p className="font-semibold">{request.requester?.display_name || "SLORA user"}</p><p className="text-xs text-gray-500">{request.requester?.username ? "@" + request.requester.username : "Wants to become your Fan"}</p></div>
+                      <div><p className="font-semibold">{request.requester?.display_name || "RAPTER user"}</p><p className="text-xs text-gray-500">{request.requester?.username ? "@" + request.requester.username : "Wants to become your Fan"}</p></div>
                       <div className="flex gap-2"><button disabled={saving} onClick={() => respondToFanRequest(request, true)} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold disabled:opacity-50">Approve</button><button disabled={saving} onClick={() => respondToFanRequest(request, false)} className="rounded-lg border border-white/15 px-3 py-2 text-sm disabled:opacity-50">Decline</button></div>
                     </div>
                   ))}</div>}
@@ -2391,13 +2391,13 @@ export default function HomePage() {
           {section === "Activity" && (
             <div className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div><h2 className="text-3xl font-bold">Activity</h2><p className="mt-1 text-sm text-gray-400">Your latest activity on SLORA.</p></div>
+                <div><h2 className="text-3xl font-bold">Activity</h2><p className="mt-1 text-sm text-gray-400">Your latest activity on RAPTER.</p></div>
                 <button onClick={() => loadActivity(userId)} disabled={activityLoading} className="rounded-lg border border-white/15 px-4 py-2 text-sm disabled:opacity-50">{activityLoading ? "Refreshing..." : "Refresh"}</button>
               </div>
               {activityLoading && activityItems.length === 0 ? <p className="rounded-2xl border border-white/10 bg-[#111a2b] p-8 text-center text-gray-400">Loading activity...</p> :
                 activityItems.length === 0 ? <p className="rounded-2xl border border-white/10 bg-[#111a2b] p-10 text-center text-gray-400">You're all caught up. New Fans, likes, and comments will appear here.</p> :
                 <div className="space-y-3">{activityItems.map((item) => {
-                  const actorName = item.actor?.display_name || (item.actor?.username ? "@" + item.actor.username : "A SLORA member");
+                  const actorName = item.actor?.display_name || (item.actor?.username ? "@" + item.actor.username : "A RAPTER member");
                   const description = item.type === "fan" ? "became your Fan" : item.type === "like" ? "liked your post" : item.type === "comment" ? "commented on your post" : "interacted with you";
                   return <button key={item.id} onClick={() => openActivityItem(item)} className={`flex w-full items-center gap-3 rounded-2xl border p-4 text-left transition hover:border-blue-500/50 ${item.read_at ? "border-white/10 bg-[#111a2b]" : "border-blue-500/30 bg-blue-500/10"}`}>
                     {item.actor?.avatar_url ? <img src={item.actor.avatar_url} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover"/> : <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600/20 font-bold text-blue-300">{actorName.charAt(0).toUpperCase()}</span>}
@@ -2450,7 +2450,7 @@ export default function HomePage() {
               <header className="museum-hero">
                 <div className="museum-lamp museum-lamp-left" />
                 <div className="museum-lamp museum-lamp-right" />
-                <p className="museum-kicker">SLORA · CURATED COLLECTIONS</p>
+                <p className="museum-kicker">RAPTER · CURATED COLLECTIONS</p>
                 <h2 className="museum-heading">The Digital Museum</h2>
                 <p className="museum-subtitle">A quiet place for remarkable images, music and stories. Every collection has 16 exhibit spaces.</p>
               </header>
@@ -2460,7 +2460,7 @@ export default function HomePage() {
                   <div>
                     <p className="museum-kicker">EXPLORE THE COLLECTIONS</p>
                     <h3 className="font-serif text-2xl text-amber-50">Museum gallery</h3>
-                    <p className="mt-1 text-sm text-amber-100/55">Discover public collections from across SLORA, or manage your own.</p>
+                    <p className="mt-1 text-sm text-amber-100/55">Discover public collections from across RAPTER, or manage your own.</p>
                   </div>
                   <div className="flex rounded-xl border border-amber-100/15 bg-black/20 p-1">
                     <button type="button" onClick={()=>{setMuseumTab("discover");setSelectedMuseumId(null);}} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${museumTab==="discover"?"bg-amber-100/15 text-amber-50":"text-amber-100/55 hover:text-amber-50"}`}>Discover</button>
@@ -2483,7 +2483,7 @@ export default function HomePage() {
                         <span className="absolute right-3 top-3 rounded-full border border-emerald-200/25 bg-black/60 px-3 py-1 text-[10px] font-semibold tracking-wider text-emerald-100">PUBLIC</span>
                         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 to-transparent p-4 pt-12"><p className="museum-kicker">COLLECTION · {items.length}/16 EXHIBITS</p><h4 className="font-serif text-xl text-amber-50">{museum.title}</h4></div>
                       </div>
-                      <div className="flex items-center justify-between gap-3 p-4"><p className="line-clamp-2 min-h-10 flex-1 text-sm text-amber-100/60">{museum.description || "A curated SLORA collection."}</p><span className="shrink-0 text-sm font-semibold text-amber-200">Explore →</span></div>
+                      <div className="flex items-center justify-between gap-3 p-4"><p className="line-clamp-2 min-h-10 flex-1 text-sm text-amber-100/60">{museum.description || "A curated RAPTER collection."}</p><span className="shrink-0 text-sm font-semibold text-amber-200">Explore →</span></div>
                     </button>;
                   })}
                   {visibleMuseums.length===0 && <div className="museum-empty sm:col-span-2 xl:col-span-3"><span className="text-4xl">◇</span><p className="mt-3 font-semibold text-amber-50">No public museums found</p><p className="mt-1 text-sm text-amber-100/55">{museumSearch.trim()?"Try another search.":"When someone makes a museum public, it will appear here."}</p></div>}
@@ -2557,14 +2557,14 @@ export default function HomePage() {
 
                         {museum.owner_id===userId&&(
                           <div className="museum-curator">
-                            <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-semibold text-amber-50">Curator desk</h4><p className="mt-1 text-xs text-amber-100/55">Add an image, a music piece, or a SLORA post as an exhibit.</p></div><span className="text-xs text-amber-100/60">{16-items.length} spaces remaining</span></div>
+                            <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-semibold text-amber-50">Curator desk</h4><p className="mt-1 text-xs text-amber-100/55">Add an image, a music piece, or a RAPTER post as an exhibit.</p></div><span className="text-xs text-amber-100/60">{16-items.length} spaces remaining</span></div>
                             {full ? <p className="mt-4 rounded-xl border border-amber-200/15 bg-black/20 p-4 text-sm text-amber-100/70">This gallery is full. All 16 exhibit spaces are occupied.</p> : (
                               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                                 <input value={draft.title} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,title:e.target.value.slice(0,100)}}))} maxLength={100} placeholder="Exhibit title" aria-label="Exhibit title" className="museum-input"/>
-                                <select value={draft.content_type} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,content_type:e.target.value as "image"|"music"|"post",media_url:"",post_id:""}}))} aria-label="Exhibit type" className="museum-input"><option value="image">Image</option><option value="music">Music / audio</option><option value="post">SLORA post</option></select>
+                                <select value={draft.content_type} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,content_type:e.target.value as "image"|"music"|"post",media_url:"",post_id:""}}))} aria-label="Exhibit type" className="museum-input"><option value="image">Image</option><option value="music">Music / audio</option><option value="post">RAPTER post</option></select>
                                 <textarea value={draft.description} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,description:e.target.value.slice(0,1000)}}))} maxLength={1000} rows={2} placeholder="Exhibit note or description" aria-label="Exhibit description" className="museum-input sm:col-span-2"/>
                                 {draft.content_type==="post" ? (
-                                  <select value={draft.post_id} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,post_id:e.target.value}}))} aria-label="Choose a SLORA post" className="museum-input sm:col-span-2"><option value="">Choose one of your loaded SLORA posts</option>{posts.filter(post=>post.user_id===userId).map(post=><option key={post.id} value={post.id}>{(post.content||"Post").slice(0,90)}</option>)}</select>
+                                  <select value={draft.post_id} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,post_id:e.target.value}}))} aria-label="Choose a RAPTER post" className="museum-input sm:col-span-2"><option value="">Choose one of your loaded RAPTER posts</option>{posts.filter(post=>post.user_id===userId).map(post=><option key={post.id} value={post.id}>{(post.content||"Post").slice(0,90)}</option>)}</select>
                                 ) : (
                                   <>
                                     <input value={draft.media_url} onChange={e=>setMuseumItemDrafts(old=>({...old,[museum.id]:{...draft,media_url:e.target.value.slice(0,1000)}}))} placeholder={draft.content_type==="music"?"Direct audio file URL (https://)":"Direct image file URL (https://)"} aria-label={draft.content_type==="music"?"Audio URL":"Image URL"} className="museum-input sm:col-span-2"/>
@@ -2637,7 +2637,7 @@ export default function HomePage() {
               <div className="flex items-center justify-between gap-3"><div><h2 className="text-3xl font-bold">Messages</h2><p className="mt-1 text-sm text-gray-400">Private chats between mutual fans.</p></div><button onClick={()=>loadConversations(userId)} className="rounded-lg border border-white/15 px-4 py-2 text-sm">Refresh</button></div>
               <div className="grid min-h-[520px] gap-4 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.6fr)]">
                 <aside className="rounded-2xl border border-white/10 bg-[#111a2b] p-3"><h3 className="px-2 py-2 font-semibold">Conversations</h3>
-                  {messagesLoading&&conversations.length===0?<p className="p-4 text-sm text-gray-400">Loading...</p>:conversations.length===0?<p className="p-4 text-sm text-gray-400">No chats yet. Open someone's profile and press Message. You must both be Fans of each other.</p>:conversations.map(chat=><button key={chat.id} onClick={()=>openConversation(chat)} className={`flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-white/5 ${activeConversationId===chat.id?"bg-blue-600/15":""}`}>{chat.otherProfile?.avatar_url?<img src={chat.otherProfile.avatar_url} alt="" className="h-10 w-10 rounded-full object-cover"/>:<span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}<span className="truncate text-sm font-semibold">{chat.otherProfile?.display_name||chat.otherProfile?.username||"SLORA user"}</span>{unreadByConversation[chat.id] ? <span className="ml-auto rounded-full bg-blue-600 px-2 py-0.5 text-xs text-white">{unreadByConversation[chat.id]}</span> : null}</button>)}
+                  {messagesLoading&&conversations.length===0?<p className="p-4 text-sm text-gray-400">Loading...</p>:conversations.length===0?<p className="p-4 text-sm text-gray-400">No chats yet. Open someone's profile and press Message. You must both be Fans of each other.</p>:conversations.map(chat=><button key={chat.id} onClick={()=>openConversation(chat)} className={`flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-white/5 ${activeConversationId===chat.id?"bg-blue-600/15":""}`}>{chat.otherProfile?.avatar_url?<img src={chat.otherProfile.avatar_url} alt="" className="h-10 w-10 rounded-full object-cover"/>:<span className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}<span className="truncate text-sm font-semibold">{chat.otherProfile?.display_name||chat.otherProfile?.username||"RAPTER user"}</span>{unreadByConversation[chat.id] ? <span className="ml-auto rounded-full bg-blue-600 px-2 py-0.5 text-xs text-white">{unreadByConversation[chat.id]}</span> : null}</button>)}
                 </aside>
                 <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b]">
                   {activeConversationId?<><header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-4"><span className="font-semibold">{conversations.find(x=>x.id===activeConversationId)?.otherProfile?.display_name||conversations.find(x=>x.id===activeConversationId)?.otherProfile?.username||"Conversation"}</span><div className="flex items-center gap-2">{selectedMessageIds.length>0?<><span className="text-xs text-gray-400">{selectedMessageIds.length} selected</span><button type="button" onClick={deleteSelectedMessages} disabled={deletingSelectedMessages} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{deletingSelectedMessages?"Deleting...":"Delete selected"}</button><button type="button" onClick={()=>setSelectedMessageIds([])} className="rounded-lg border border-white/15 px-3 py-2 text-xs">Cancel</button></>:<button type="button" onClick={()=>setSelectedMessageIds(conversationMessages.map(item=>item.id))} disabled={!conversationMessages.length} className="rounded-lg border border-white/15 px-3 py-2 text-xs disabled:opacity-40">Select all</button>}</div></header>
@@ -2658,10 +2658,10 @@ export default function HomePage() {
                                 {item.attachment_url ? <audio controls preload="metadata" src={item.attachment_url} className="w-full" /> : <p className="text-xs opacity-70">Audio unavailable</p>}
                               </div> : null}
                               {item.message_type === "post" ? <button type="button" onClick={() => sharedPost && setSelectedPostId(sharedPost.id)} className="block w-full rounded-xl border border-white/15 p-3 text-left hover:bg-white/5">
-                                <p className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-70">Shared a SLORA post</p>
+                                <p className="mb-2 text-xs font-semibold uppercase tracking-wide opacity-70">Shared a RAPTER post</p>
                                 {sharedPost?.image_url ? <img src={sharedPost.image_url} alt="Shared post" className="mb-2 max-h-48 w-full rounded-lg object-contain" /> : null}
                                 <p className="whitespace-pre-wrap break-words text-sm">{sharedPost?.content || (sharedPost ? "Open shared post" : "This post is no longer available.")}</p>
-                                {sharedPost?.author ? <p className="mt-2 text-xs opacity-70">{sharedPost.author.display_name || sharedPost.author.username || "SLORA user"}</p> : null}
+                                {sharedPost?.author ? <p className="mt-2 text-xs opacity-70">{sharedPost.author.display_name || sharedPost.author.username || "RAPTER user"}</p> : null}
                               </button> : null}
                               {item.message_type === "text" && item.content ? <p className="whitespace-pre-wrap break-words text-sm leading-6">{item.content}</p> : null}
                               {item.content && (item.message_type === "image" || item.message_type === "song") ? <p className="mt-2 whitespace-pre-wrap break-words text-sm">{item.content}</p> : null}
@@ -2745,7 +2745,7 @@ export default function HomePage() {
                           </div>
                         )}
                         <div>
-                          <p className="font-semibold">{person.display_name || "SLORA user"}</p>
+                          <p className="font-semibold">{person.display_name || "RAPTER user"}</p>
                           <p className="text-sm text-gray-400">{person.username ? `@${person.username}` : "No username yet"}</p>
                           {person.bio && <p className="mt-1 text-sm text-gray-400">{person.bio}</p>}
                         </div>
@@ -2772,7 +2772,7 @@ export default function HomePage() {
                             <p className="text-xs text-gray-500">/{community.slug} · {community.member_count} members</p>
                           </div>
                         </div>
-                        <p className="mt-3 line-clamp-2 text-sm text-gray-400">{community.description || "A community space on SLORA."}</p>
+                        <p className="mt-3 line-clamp-2 text-sm text-gray-400">{community.description || "A community space on RAPTER."}</p>
                         <button
                           onClick={() => { setSelectedCommunity(community); setSection("Communities"); }}
                           className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold hover:bg-blue-500"
@@ -2798,7 +2798,7 @@ export default function HomePage() {
                 {trendingPosts.map((post, index) => (
                   <article key={post.id} className="rapter-masonry-card mb-4 break-inside-avoid rounded-2xl border border-white/10 bg-[#111a2b] p-4">
                     <div className="mb-3 flex items-center justify-between gap-3">
-                      <button onClick={() => post.author && openPublicProfile(post.author)} className="text-left text-sm font-semibold">{post.author?.display_name || post.author?.username || "SLORA user"}</button>
+                      <button onClick={() => post.author && openPublicProfile(post.author)} className="text-left text-sm font-semibold">{post.author?.display_name || post.author?.username || "RAPTER user"}</button>
                       <span className="text-xs font-bold text-blue-300"># {index + 1}</span>
                     </div>
                     {post.content && <p className="mb-3 whitespace-pre-wrap break-words text-sm leading-6 text-gray-200">{post.content}</p>}
@@ -2821,7 +2821,7 @@ export default function HomePage() {
             <section className="mx-auto max-w-3xl">
               <div className="mb-6">
                 <h2 className="text-2xl font-bold sm:text-3xl">Create a post</h2>
-                <p className="mt-1 text-sm text-gray-400">Share an update, photo or song with your SLORA community.</p>
+                <p className="mt-1 text-sm text-gray-400">Share an update, photo or song with your RAPTER community.</p>
               </div>
               <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-4 shadow-xl sm:p-5 md:p-6">
                 <label className="mb-2 block text-sm font-semibold text-gray-200" htmlFor="rapter-post-text">What's happening in your world?</label>
@@ -2868,7 +2868,7 @@ export default function HomePage() {
                       ? "All the posts you have published."
                       : showAllFeedPosts
                         ? <>Viewing all {posts.length} available posts.</>
-                        : "A varied selection of posts from across SLORA."}
+                        : "A varied selection of posts from across RAPTER."}
                   </p>
                 </div>
                 {section === "Home" && posts.length > 12 && (
@@ -2933,7 +2933,7 @@ export default function HomePage() {
                           onClick={() => post.author && openPublicProfile(post.author)}
                           className="text-left font-semibold hover:text-blue-300"
                         >
-                          {post.author?.display_name || "SLORA user"}
+                          {post.author?.display_name || "RAPTER user"}
                         </button>
                         <p className="text-xs text-gray-500">
                           {post.author?.username
@@ -3078,7 +3078,7 @@ export default function HomePage() {
                               </div>
                               <h4 className="text-lg font-bold">{community.name}</h4>
                               <p className="mt-2 min-h-12 whitespace-pre-wrap text-sm leading-6 text-gray-400">
-                                {community.description || "A community space on SLORA."}
+                                {community.description || "A community space on RAPTER."}
                               </p>
                               <div className="mt-4 flex flex-wrap gap-2">
                                 <button
@@ -3119,10 +3119,10 @@ export default function HomePage() {
                   <div className="rounded-2xl border border-white/10 bg-[#111a2b] p-5">
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-widest text-blue-300">SLORA community</p>
+                        <p className="text-xs font-semibold uppercase tracking-widest text-blue-300">RAPTER community</p>
                         <h3 className="mt-2 text-2xl font-bold">{selectedCommunity.name}</h3>
                         <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-400">
-                          {selectedCommunity.description || "A community space on SLORA."}
+                          {selectedCommunity.description || "A community space on RAPTER."}
                         </p>
                         <p className="mt-3 text-xs text-gray-500">
                           {communities.find((item) => item.id === selectedCommunity.id)?.member_count ?? selectedCommunity.member_count} members
@@ -3213,7 +3213,7 @@ export default function HomePage() {
                                 onClick={() => post.author && openPublicProfile(post.author)}
                                 className="text-left text-sm font-semibold hover:text-blue-300"
                               >
-                                {post.author?.display_name || post.author?.username || "SLORA user"}
+                                {post.author?.display_name || post.author?.username || "RAPTER user"}
                               </button>
                               <span className="text-xs text-gray-500">{formatDate(post.created_at)}</span>
                               {post.user_id === userId && (
@@ -3294,7 +3294,7 @@ export default function HomePage() {
           </div>
 
           <div className="rounded-2xl border border-blue-500/20 bg-blue-500/5 p-5">
-            <p className="font-bold text-blue-400">SLORA Experiences</p>
+            <p className="font-bold text-blue-400">RAPTER Experiences</p>
             <p className="mt-2 text-sm leading-6 text-gray-400">
               Polls, challenges and collaborative stories are coming.
             </p>
@@ -3309,7 +3309,7 @@ export default function HomePage() {
           <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) setSelectedPostId(null); }}>
             <section role="dialog" aria-modal="true" aria-label="Expanded post" className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#111a2b] shadow-2xl">
               <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-                <div className="min-w-0"><p className="truncate font-semibold text-white">{expandedPost.author?.display_name || "SLORA user"}</p><p className="text-xs text-gray-500">{formatDate(expandedPost.created_at)}</p></div>
+                <div className="min-w-0"><p className="truncate font-semibold text-white">{expandedPost.author?.display_name || "RAPTER user"}</p><p className="text-xs text-gray-500">{formatDate(expandedPost.created_at)}</p></div>
                 <button type="button" onClick={() => setSelectedPostId(null)} aria-label="Close expanded post" className="rounded-lg px-3 py-1 text-2xl text-gray-400 hover:bg-white/10 hover:text-white">×</button>
               </header>
               <div className="overflow-y-auto p-5">
@@ -3349,7 +3349,7 @@ export default function HomePage() {
                 {conversations.length === 0 ? <p className="rounded-lg bg-[#080d19] p-4 text-sm text-gray-400">No conversations yet. Start a chat before sharing a post.</p> :
                   conversations.map(chat => <button key={chat.id} type="button" disabled={sendingMessage} onClick={() => void sharePostInMessage(postToShare.id, chat.id)} className="flex w-full items-center gap-3 rounded-xl border border-white/10 p-3 text-left hover:bg-white/5 disabled:opacity-50">
                     {chat.otherProfile?.avatar_url ? <img src={chat.otherProfile.avatar_url} alt="" className="h-9 w-9 rounded-full object-cover" /> : <span className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-600/20 text-blue-300">R</span>}
-                    <span className="min-w-0 truncate text-sm font-medium">{chat.otherProfile?.display_name || chat.otherProfile?.username || "SLORA user"}</span>
+                    <span className="min-w-0 truncate text-sm font-medium">{chat.otherProfile?.display_name || chat.otherProfile?.username || "RAPTER user"}</span>
                     <span className="ml-auto text-xs text-blue-300">{sendingMessage ? "Sending…" : "Send"}</span>
                   </button>)}
               </div>
@@ -3437,7 +3437,7 @@ export default function HomePage() {
                           onClick={() => comment.author && openPublicProfile(comment.author)}
                           className="text-left text-sm font-semibold text-gray-200 hover:text-blue-300"
                         >
-                          {comment.author?.display_name || "SLORA user"}
+                          {comment.author?.display_name || "RAPTER user"}
                         </button>
                         {comment.author?.username && (
                           <span className="text-xs text-gray-500">
@@ -3591,10 +3591,10 @@ export default function HomePage() {
                       )}
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold text-white">
-                          {person.display_name || "SLORA user"}
+                          {person.display_name || "RAPTER user"}
                         </span>
                         <span className="block truncate text-xs text-gray-400">
-                          {person.username ? `@${person.username}` : "SLORA member"}
+                          {person.username ? `@${person.username}` : "RAPTER member"}
                         </span>
                       </span>
                     </button>
