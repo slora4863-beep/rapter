@@ -97,7 +97,7 @@ export default function Home() {
       </section>
 
       <footer className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-8 text-sm text-neutral-400">
-        <span>© {new Date().getFullYear()} RAPTER</span>
+        <span>© RAPTER</span>
         <span>A community-driven social networking platform.</span>
       </footer>
     </main>
